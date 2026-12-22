@@ -22,7 +22,7 @@ Two skills for AI coding agents (OpenCode, Claude Code, Cursor, GitHub Copilot, 
 - **A quality gate on new code only.** Only problems your change adds decide the verdict. Older problems are listed but don't block your push.
 - **Hotspots.** When a security question depends on what you meant ("is this route public on purpose?"), the panel asks you instead of guessing.
 - **Handles AI-written code.** It checks for packages that don't exist, stub functions, tests that mock what they test, and edits outside what you asked for.
-- **One ranked fix list.** Each fix has `file:line`, a concrete failing case, and the smallest fix. Ask it to fix things and it fixes them one by one, then runs the whole panel again.
+- **One ranked fix list.** Each fix has `file:line`, a concrete failing case, and the smallest fix. Ask it to fix things and it fixes them one by one, then reviews the fix: hacker, senior and tester always re-run with the full tests, the others only if the fix touched their area or they had findings.
 - **Replies in the language you write in.**
 
 ## Install

@@ -156,7 +156,8 @@ Reviewers report terse lines; you write the report's prose. Read every report an
 5. **Clean up after the panel.** Delete caches the panel's runs created (`__pycache__`, `.pytest_cache`, `node_modules/.cache`) if they weren't there before, and list every new file the tester created so the user can keep or delete it.
 6. **Hotspot memory** (only if you have a `memory` tool): search it for an earlier answer to each hotspot (same file, same question). Still list the hotspot, marked "previously answered: <answer>, <date>", so the user can see if things changed. Save an answer only when the user gives one in the chat. Never drop a hotspot because of memory.
 7. **False positives.** With the `fp-check` helper, follow its standard check (never its deep path; no PoCs, writes or subagents) on every CRITICAL or HIGH security finding, drop false positives and say so in the hacker's notes. Without it, item 2 is the check.
-8. **Apply the gate** and give **one** verdict:
+8. **Save findings** (with prep): each kept one as `role | <its reviewer line>`, once per finder, in a file beside `prep.json` (empty if none); run `<python> <skill dir>/scripts/state.py save <prep.json> <file>`. Roles: `hacker`, `confused_user`, `senior`, `tester`, `joins` names. List what it prints under *Older problems* as "still present (first seen <date>)", not re-argued.
+9. **Apply the gate** and give **one** verdict:
 
 **APPROVED TO SHIP** only if all of these hold:
 - no CRITICAL or HIGH finding tagged **new**;
@@ -171,13 +172,19 @@ Read [references/report-template.md](references/report-template.md) now, copy it
 
 ## Step 4: Fix and review again (only when the user asks)
 
-When the user asks to fix ("fix it", "go ahead", "fix 1 and 3"):
+On "fix it", "go ahead", "fix 1 and 3":
 
-1. **Show round 1 first.** If the user asked to review and fix in one go, still write the full round 1 report (verdict and fix list) before changing any file.
-2. If there are uncommitted changes, suggest a commit first so the fixes are easy to check and undo.
-3. Fix the requested items (all of them by default), **most severe first, one at a time**, running the relevant tests after each. Fix only what the finding describes: no new behavior, formats or refactors. If a fix needs a behavior change the user didn't ask for, leave it open and say why.
-4. Re-run the **whole** panel (Steps 0-3) on the fixed code, not just the fixed items: fixes create bugs too. The final verdict must come from a round that saw the final code: any change after a round needs another round. The gate uses the **full** test suite, the tester's new test files included. A red test is never excluded or relabeled: either the code or the test is wrong, and that gets fixed or reported as an open HIGH.
-5. **Refresh the code graph** before writing the final report, only if the final round is APPROVED, Step 0 found a graph, the noted graph command's `hook status` shows no git hook (a hook already refreshes it on commit), and `graphify-out/` isn't tracked by git (`git ls-files graphify-out` is empty): run its `update .` (code only, no LLM) and list `graphify-out/` among the files you changed. If you skip this with a graph, put "Graph is older than this change: run `graphify update .`" under *Not checked*.
-6. Give the new verdict and a short **round 1 → round 2** comparison: what was fixed, what is still open, anything new. Round 2 uses the same report template as round 1.
+1. **Show round 1 first**: write its full report before changing any file, even if asked to fix in one go.
+2. With uncommitted changes, suggest a commit. Before each round's fixes, note the base ref: `git stash create` (user's own work only), else or if empty `git rev-parse HEAD`.
+3. Fix the requested items (default all), **most severe first, one at a time**, testing after each. Fix only what the finding describes. Leave open, saying why, what needs an unrequested behavior change.
+4. **Round 2+:** run prep with the same flags plus `--since <ref> --round <N>`, then Steps 0-3, except:
+   - Start only roles with `rerun: true` (hacker, senior, tester always; others if the fix touched their area or they had findings), a floor, grouped as in round 1.
+   - Each gets the shared block, `diff-fix.patch` and after `Diff:` "Earlier findings: <its `earlier` lines>. Say for each: fixed, still open, or wrong. **new** means new in the whole change."
+   - The **full** test suite runs every round, new test files included; never exclude or relabel a red test: fix it or report HIGH.
+   - Re-check every earlier CRITICAL and HIGH yourself. Carry other open findings nobody re-ran, marked "not re-checked: fix didn't touch its area", and save them too.
+   - **Full re-run** (whole panel, prep with `--round <N>`, no `--since`) if `full` is set (fix diff over 3× the small-change threshold: 90 lines), the user asks for a full re-review, or without prep.
+   - The final verdict needs a round that saw the final code: any later change needs another.
+5. **Code graph:** only on APPROVED with a graph: if the noted graph command's `hook status` shows no hook and `git ls-files graphify-out` is empty, run its `update .` and list `graphify-out/` as changed; else put "Graph is older than this change: run `graphify update .`" under *Not checked*.
+6. Give the verdict, a short **round 1 → round 2** comparison (fixed, still open, new), same template.
 
-If Step 0 found these skills, use them in this loop: `receiving-code-review` before each fix (is the finding still right?); `surgical-patch` for each fix (narrowest layer, a regression test, no side cleanup), or `safe-refactor` when the fix is a refactor such as reusing an existing helper (same behavior, same tests before and after), or `code-simplification` when it's a Structure finding (behavior preserved exactly); `systematic-debugging` or `investigate-first` when a fix's tests fail; `verification-before-completion` or `verify-and-stop` before stating the round 2 result (each check is pass, fail, unavailable or blocked). The panel's rules win over theirs: don't stop the loop to ask. A finding that turns out wrong is skipped with the reason; a fix that still fails after one debugging pass stays open and goes in the round comparison.
+Helpers, if found: `receiving-code-review` before each fix; `surgical-patch` per fix, `safe-refactor` for refactors, `code-simplification` for Structure; `systematic-debugging` or `investigate-first` on failing tests; `verification-before-completion` or `verify-and-stop` before the result. The panel's rules win. Skip wrong findings with the reason; a fix failing after one debugging pass stays open.

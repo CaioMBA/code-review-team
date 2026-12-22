@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Findings memory between review rounds, in prep's cache folder, never in the reviewed repo.
+
+state.py save <prep.json> <findings file>: one "role | SEV | new|existing | path:line | problem |
+case | fix" line per finding. Replaces that round's findings, and prints each existing finding
+seen on an earlier run.
+"""
+import hashlib
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # the skill may sit inside the reviewed repo
+import prep  # noqa: E402
+
+ROLES = prep.ALWAYS + ("ui", "performance", "data_deploy", "privacy_law", "structure")
+# the rest of the field goes too: several of prep's patterns only match the start of a secret
+SECRET = re.compile("(?:%s)[^|]*" % dict(prep.SUSPECT_RULES)["secret"].pattern.replace("(?i:", "(?:"), re.I)
+
+
+def round_file(cache_dir, round_):
+    return Path(cache_dir) / "state" / ("round-%d.json" % round_)
+
+
+def snapshot_file(cache_dir, round_):
+    return Path(cache_dir) / "state" / ("snapshot-%d.json" % round_)
+
+
+def read_json(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+
+def forget_from(cache_dir, round_):
+    """Drop this round and later ones, so a new review never reads an older review's findings."""
+    for path in (Path(cache_dir) / "state").glob("*-*.json"):
+        if int(path.stem.rsplit("-", 1)[1]) >= round_:
+            path.unlink()
+
+
+def save_findings(cache_dir, round_, role, lines):
+    data = read_json(round_file(cache_dir, round_)) or {}
+    data[role] = [SECRET.sub("***", line) for line in lines]
+    write_json(round_file(cache_dir, round_), data)
+
+
+def load_findings(cache_dir, round_):
+    """{role: [line]}, or None when that round was never saved."""
+    return read_json(round_file(cache_dir, round_))
+
+
+def fingerprint(path, rule_or_problem, code_line):
+    parts = (path, " ".join(rule_or_problem.lower().split()[:6]), "".join(code_line.split()))
+    return hashlib.sha1("\0".join(parts).encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def code_line(root, path, number):
+    file = Path(root or ".") / path
+    if not root or not prep.inside(file, root):
+        return ""
+    try:
+        return file.read_text(encoding="utf-8", errors="replace").split("\n")[number - 1]
+    except (OSError, IndexError):
+        return ""
+
+
+def save(prep_json, findings):
+    run = json.loads(Path(prep_json).read_text(encoding="utf-8"))
+    by_role, existing = {}, []
+    for number, raw in enumerate(Path(findings).read_text(encoding="utf-8-sig").splitlines(), 1):
+        if not raw.strip():
+            continue
+        fields = [field.strip() for field in raw.strip().lstrip("-* ").split("|")]
+        if len(fields) < 5 or fields[0] not in ROLES or fields[1] not in ("CRITICAL", "HIGH", "MEDIUM", "LOW"):
+            sys.exit("nothing saved: line %d is not 'role | SEV | new|existing | path:line | problem | ...'; "
+                     "roles: %s" % (number, ", ".join(ROLES)))
+        by_role.setdefault(fields[0], []).append(" | ".join(fields[1:]))
+        if fields[2] == "existing":
+            existing.append((fields[3], fields[4]))
+
+    cache_dir, round_ = run["state_dir"], run["round"]
+    write_json(round_file(cache_dir, round_), {})
+    for role, lines in by_role.items():
+        save_findings(cache_dir, round_, role, lines)
+
+    known_file = Path(cache_dir) / "state" / "known.json"
+    known = read_json(known_file) or {}
+    printed = set()
+    for location, problem in existing:
+        path, _, number = location.strip("`").rpartition(":")
+        number = re.match(r"\d*", number).group()
+        key = fingerprint(path, problem, code_line(run["root"], path, int(number or 0) or 10 ** 9))
+        if key in known and key not in printed:
+            print("%s | %s | still present (first seen %s)" % (location, SECRET.sub("***", problem), known[key]))
+            printed.add(key)
+        elif key not in known:
+            known[key] = time.strftime("%Y-%m-%d")
+            printed.add(key)  # two reviewers on one new-to-memory finding: not "seen before"
+    write_json(known_file, known)
+
+
+def main():
+    if len(sys.argv) != 4 or sys.argv[1] != "save":
+        sys.exit("usage: state.py save <prep.json> <findings file>")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    save(sys.argv[2], sys.argv[3])
+
+
+if __name__ == "__main__":
+    main()

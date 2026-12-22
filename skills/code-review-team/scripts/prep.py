@@ -23,6 +23,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # importing state.py must not write into a repo that holds the skill
+
 SMALL_CHANGE_LINES = 30
 STRUCTURE_LINES = 150
 MAX_FILE_BYTES = 1000000
@@ -982,6 +984,41 @@ def sonar(root, paths, tools, suspects, not_checked):
                   "tail": "quality gate %s; %d open issues in changed files" % (gate, len(issues))})
 
 
+# ---------- fix rounds ----------
+
+FULL_RERUN_LINES = SMALL_CHANGE_LINES * 3
+RERUN_ALWAYS = ("hacker", "senior", "tester")  # the confused user needs findings: no join rule is its own
+
+
+def file_hash(path):
+    """None for a file that isn't there."""
+    digest = hashlib.sha1()
+    try:
+        if os.path.islink(str(path)):
+            digest.update(os.fsencode(os.readlink(str(path))))
+        else:
+            with open(str(path), "rb") as handle:
+                for chunk in iter(lambda: handle.read(65536), b""):
+                    digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def rerun_roles(joins, earlier, full):
+    """earlier: the previous round's {role: [line]}. The join rules ran on the fix diff only."""
+    result = {}
+    for role in ALWAYS + tuple(joins):
+        area = joins.get(role, {"join": False})
+        lines = (earlier or {}).get(role, [])
+        why = (full or ("always re-runs" if role in RERUN_ALWAYS else "")
+               or ("had findings last round" if lines else "")
+               or (area["why"] if area["join"] else ""))
+        result[role] = {"rerun": bool(why), "why": why or "fix didn't touch its area, no earlier findings",
+                        "earlier": lines}
+    return result
+
+
 # ---------- profile and output ----------
 
 def hint_profile(text):
@@ -1036,6 +1073,7 @@ def write_patch(folder, name, records):
 
 def prepare(args):
     global GIT
+    import state  # imports this module, so not at the top
     not_checked = []
     root = Path(args.repo).resolve() if args.repo else None
     base = head = diff_from = overrides = None
@@ -1078,6 +1116,17 @@ def prepare(args):
         note = "; ".join(part for part in (note, ignored_worktree) if part)
         target, name = root, root.name
 
+    branch = "" if args.paste else git(root, "symbolic-ref", "--quiet", "--short", "HEAD")[1].strip()
+    folder = run_folder(target, name)
+    state_dir = folder.parent / ("branch-" + hashlib.sha1(branch.encode("utf-8", "surrogateescape")).hexdigest()[:8])
+    state.forget_from(state_dir, args.round)
+    if not args.paste:  # hashes, so a fix round can tell which files changed since the round before
+        before = state.read_json(state.snapshot_file(state_dir, args.round - 1)) or {}
+        hashes = {path: file_hash(root / path) for path in set(before) | {r["path"] for r in records}}
+        state.write_json(state.snapshot_file(state_dir, args.round), hashes)
+        if mode == "since":  # git can't tell for files that were untracked or uncommitted at that round
+            records = [r for r in records if r["path"] not in before or before[r["path"]] != hashes[r["path"]]]
+
     records.sort(key=lambda item: item["path"])
     files = [{"path": r["path"], "lang": r["lang"],
               "added": 0 if r["binary"] else len(r["added_lines"]) + r["skipped_lines"],
@@ -1085,13 +1134,27 @@ def prepare(args):
     changed_lines = sum(f["added"] + f["removed"] for f in files)
     joins, matched = join_reviewers([r for r in records if not r["binary"]], changed_lines)
 
-    folder = run_folder(target, name)
-    write_patch(folder, "diff-full.patch", records)
-    slices = {role: "diff-full.patch" for role in ALWAYS}
-    for role, items in matched.items():
-        if items:
-            slices[role] = "diff-%s.patch" % role
-            write_patch(folder, slices[role], items)
+    fix_round = {}
+    if args.since and args.round > 1:
+        earlier = state.load_findings(state_dir, args.round - 1)
+        full = None
+        if mode != "since":
+            full = "no fix diff: " + (note or mode)
+        elif earlier is None:
+            full = "no saved findings for round %d" % (args.round - 1)
+        elif changed_lines > FULL_RERUN_LINES or any(r["skipped"] for r in records):
+            full = "fix diff is %d lines (full re-run above %d)" % (changed_lines, FULL_RERUN_LINES)
+        fix_round = {"full": full, "rerun": rerun_roles(joins, earlier, full)}
+    if fix_round:
+        write_patch(folder, "diff-fix.patch", records)
+        slices = {role: "diff-fix.patch" for role, value in fix_round["rerun"].items() if value["rerun"]}
+    else:
+        write_patch(folder, "diff-full.patch", records)
+        slices = {role: "diff-full.patch" for role in ALWAYS}
+        for role, items in matched.items():
+            if items:
+                slices[role] = "diff-%s.patch" % role
+                write_patch(folder, slices[role], items)
 
     helpers = find_helpers(root if args.own_repo else None)
     suspects = find_suspects(records, not_checked)
@@ -1115,7 +1178,11 @@ def prepare(args):
         "tools": tools,
         "suspects": suspects,
         "not_checked": not_checked,
+        "round": args.round,
+        "state_dir": state_dir.as_posix(),
+        "root": None if args.paste else root.as_posix(),
     }
+    result.update(fix_round)
     output = folder / "prep.json"
     text = json.dumps(result, indent=1)
     token = os.environ.get("SONAR_TOKEN")
@@ -1129,7 +1196,8 @@ def main():
     parser = argparse.ArgumentParser(description="Scope, reviewer joins and diff slices, without a model.")
     parser.add_argument("--repo")
     parser.add_argument("--base")
-    parser.add_argument("--since")
+    parser.add_argument("--since", help="review what changed after this commit (a fix round's starting point)")
+    parser.add_argument("--round", type=int, default=1, help="fix round number; 2 and up with --since adds rerun")
     parser.add_argument("--paste")
     parser.add_argument("--profile-hint")
     parser.add_argument("--own-repo", action="store_true", help="the repo is the user's own work: run its lint and test scripts")
@@ -1140,6 +1208,8 @@ def main():
         parser.error("paste file not found: " + args.paste)
     if not args.repo and not args.paste:
         parser.error("--repo or --paste is required")
+    if args.round < 1:
+        parser.error("--round starts at 1")
     output = prepare(args)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")

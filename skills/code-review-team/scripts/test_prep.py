@@ -12,9 +12,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.dont_write_bytecode = True
 PREP = Path(__file__).resolve().parent / "prep.py"
 sys.path.insert(0, str(PREP.parent))
 import prep  # noqa: E402
+import state  # noqa: E402
 
 GIT_DIR = os.path.dirname(shutil.which("git"))
 
@@ -150,6 +152,78 @@ class PrepTest(unittest.TestCase):
         data = self.prep("--since", "HEAD~1")
         self.assertEqual(data["scope"]["mode"], "since")
         self.assertEqual(self.paths(data), ["b.py"])
+
+    def round_one(self, files, base=None, findings=None):
+        """A round-1 prep, then the lead's saved findings; returns the commit the fix starts from."""
+        self.feature(files, base)
+        data = self.prep()
+        if findings is not None:
+            for role, lines in findings.items():
+                state.save_findings(data["state_dir"], 1, role, lines)
+        return self.git("rev-parse", "HEAD").decode().strip()
+
+    def round_two(self, ref):
+        return self.prep("--since", ref, "--round", "2")
+
+    def rerun(self, data):
+        return {role for role, value in data["rerun"].items() if value["rerun"]}
+
+    def test_rerun_rules(self):
+        finding = "MEDIUM | new | page.html:1 | no label | c | f"
+        ref = self.round_one({"page.html": "<input>\n", "db.py": "x = 1\n"}, findings={"ui": [finding]})
+        self.write("db.py", "x = 2\n")
+        data = self.round_two(ref)
+        self.assertIsNone(data["full"])
+        self.assertEqual(data["scope"]["mode"], "since")
+        self.assertEqual(self.paths(data), ["db.py"])
+        self.assertEqual(self.rerun(data), {"hacker", "senior", "tester", "ui"})
+        self.assertFalse(data["rerun"]["performance"]["rerun"])
+        self.assertEqual(data["rerun"]["ui"]["earlier"], [finding])
+        self.assertEqual(data["slices"], {role: "diff-fix.patch" for role in self.rerun(data)})
+        self.assertIn("+x = 2", self.slice(data, "hacker"))
+
+    def test_rerun_when_the_fix_touches_an_area(self):
+        ref = self.round_one({"a.py": "x = 1\n"}, findings={"senior": []})
+        self.write("migrations/002.sql", "ALTER TABLE t ADD c int;\n")
+        data = self.round_two(ref)
+        self.assertEqual(self.rerun(data), {"hacker", "senior", "tester", "data_deploy"})
+
+    def test_fix_diff_leaves_out_untracked_files_the_fix_did_not_touch(self):
+        self.feature({"a.py": "x = 1\n"})
+        self.write("notes.html", "<input>\n")
+        self.write("new.py", "y = 1\n")
+        state.save_findings(self.prep()["state_dir"], 1, "senior", [])
+        self.write("new.py", "y = 2\n")
+        data = self.round_two("HEAD")
+        self.assertEqual(self.paths(data), ["new.py"])
+        self.assertEqual(self.paths(self.round_two("HEAD")), ["new.py"])  # a retry sees the same diff
+
+    def test_large_fix_re_runs_everyone(self):
+        ref = self.round_one({"a.py": "x = 1\n"}, findings={"senior": []})
+        self.write("a.py", "x = 1\n" * 92)
+        data = self.round_two(ref)
+        self.assertIn("91 lines", data["full"])
+        self.assertIn("performance", self.rerun(data))
+
+    def test_missing_findings_or_ref_re_runs_everyone(self):
+        ref = self.round_one({"a.py": "x = 1\n"})
+        self.write("a.py", "x = 2\n")
+        self.assertIn("no saved findings", self.round_two(ref)["full"])
+        self.assertIn("not found", self.round_two("nope")["full"])
+
+    def test_new_review_drops_old_rounds(self):
+        ref = self.round_one({"a.py": "x = 1\n"}, findings={"ui": []})
+        self.prep()
+        self.assertIn("no saved findings", self.round_two(ref)["full"])
+
+    def test_state_outside_repo(self):
+        self.feature({"a.py": "x = 1\n"})
+        state_dir = Path(self.prep()["state_dir"])
+        self.assertIn(self.cache.resolve(), state_dir.parents)
+        self.assertNotIn(self.repo.resolve(), state.round_file(state_dir, 1).resolve().parents)
+        self.git("checkout", "-q", "-b", "other/branch")
+        self.assertNotEqual(Path(self.prep()["state_dir"]), state_dir)
+        self.assertEqual(self.git("status", "--porcelain"), b"")
 
     def test_empty_repo(self):
         self.init()

@@ -1,0 +1,80 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+STATE = Path(__file__).resolve().parent / "state.py"
+sys.path.insert(0, str(STATE.parent))
+import state  # noqa: E402
+
+
+class StateTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self.dir = self.root / "cache"
+
+    def save(self, text, round_=1):
+        prep_json = self.root / "prep.json"
+        prep_json.write_text(json.dumps({"round": round_, "state_dir": str(self.dir), "root": str(self.repo)}),
+                             encoding="utf-8")
+        findings = self.root / "findings.txt"
+        findings.write_text(text, encoding="utf-8")
+        return subprocess.run([sys.executable, str(STATE), "save", str(prep_json), str(findings)],
+                              capture_output=True, encoding="utf-8")
+
+    def test_round_trip(self):
+        state.save_findings(self.dir, 1, "ui", ["LOW | new | a.css:1 | p | c | f"])
+        state.save_findings(self.dir, 1, "hacker", [])
+        self.assertEqual(state.load_findings(self.dir, 1),
+                         {"ui": ["LOW | new | a.css:1 | p | c | f"], "hacker": []})
+        self.assertIsNone(state.load_findings(self.dir, 2))
+
+    def test_secrets_are_masked(self):
+        secrets = ["sk_live_abcdef123456", "ghp_" + "a1" * 18, "AKIA" + "A" * 16, "hunter2hunter2", "MIIEowIBAAK"]
+        lines = ["CRITICAL | new | c.py:1 | key %s in code | c | f" % secret for secret in secrets[:3]]
+        lines.append('HIGH | new | c.py:2 | password = "%s" | c | f' % secrets[3])
+        lines.append("HIGH | new | c.py:3 | -----BEGIN RSA PRIVATE KEY----- %s | c | f" % secrets[4])
+        state.save_findings(self.dir, 1, "hacker", lines)
+        stored = state.round_file(self.dir, 1).read_text(encoding="utf-8")
+        for secret in secrets:
+            self.assertNotIn(secret, stored)
+        self.assertIn("***", stored)
+
+    def test_fingerprint_stable(self):
+        problem = "average divides by zero on an empty list"
+        first = state.fingerprint("a.py", problem, "return sum(x) / len(x)")
+        self.assertEqual(state.fingerprint("a.py", problem, "\t\treturn  sum(x)/len(x)  "), first)
+        self.assertEqual(state.fingerprint("a.py", problem.upper() + " again", "return sum(x) / len(x)"), first)
+        self.assertNotEqual(state.fingerprint("b.py", problem, "return sum(x) / len(x)"), first)
+
+    def test_known_existing_finding_is_reported_when_the_line_moved(self):
+        source = self.repo / "a.py"
+        source.write_text("x = 1\ny = x / 0\n", encoding="utf-8")
+        line = "senior | HIGH | %s | a.py:%d | divides by zero | case | fix\n"
+        self.assertEqual(self.save(line % ("existing", 2)).stdout, "")
+        source.write_text("\n\n\nx = 1\n    y = x/0\n", encoding="utf-8")
+        done = self.save(line % ("existing", 5) + line % ("new", 5))
+        self.assertIn("a.py:5 | divides by zero | still present (first seen ", done.stdout)
+        self.assertEqual(done.stdout.count("still present"), 1)
+        self.assertEqual(len(state.load_findings(self.dir, 1)["senior"]), 2)  # nothing is suppressed
+
+    def test_no_findings_still_writes_the_round(self):
+        self.assertEqual(self.save("").returncode, 0)
+        self.assertEqual(state.load_findings(self.dir, 1), {})
+
+    def test_bad_line_saves_nothing(self):
+        for text in ("ux | LOW | new | a.py:1 | p | c | f\n", "def secret(): pass\n"):
+            done = self.save(text)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIsNone(state.load_findings(self.dir, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()
