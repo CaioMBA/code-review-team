@@ -10,7 +10,7 @@ Hard evidence before opinions. Rules:
 
 ## Prep runs these for you
 
-`scripts/prep.py` runs, when the tool is installed and the change calls for it: `git diff --check`, gitleaks, osv-scanner, semgrep (only with a `.semgrep.yml`), actionlint and zizmor (workflow changes), ruff, ast-grep (rules in `scripts/rules/`), humanize-code's `scan-tells.sh`, SonarQube (read-only, only with `SONAR_HOST_URL`, `SONAR_TOKEN` and a project key), and, with `--own-repo`, the `package.json` lint/typecheck/test scripts, knip, and the Python, Go, .NET and Rust tests. Don't run them again. The rest of this file is for static checks and audits it skipped, or for a review without prep; project scripts and tests run only on the user's own work.
+`scripts/prep.py` runs, when the tool is installed and the change calls for it: `git diff --check`, gitleaks, osv-scanner, semgrep (only with a `.semgrep.yml`), actionlint and zizmor (workflow changes), ruff, ast-grep (rules in `scripts/rules/`), humanize-code's `scan-tells.sh`, SonarQube (read-only, only with `SONAR_HOST_URL`, `SONAR_TOKEN` and a project key), and, with `--own-repo`, the `package.json` lint/typecheck/test scripts, knip, and the Python, Go, .NET and Rust tests. Don't run them again. The rest of this file is for static checks and audits it skipped, or for a review without prep; project scripts, tests and anything that loads the repo's config or build (eslint, cargo, dotnet, gradle/maven) run only on the user's own work.
 
 ## By stack
 

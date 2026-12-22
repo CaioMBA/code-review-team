@@ -19,7 +19,7 @@ The panel is complete on its own. Some reviewers get sharper when certain other 
 
 ## Step 0: Understand what is being reviewed
 
-**Run prep first** (no model; also does Step 1):
+**Run prep first** (also does Step 1):
 
 ```
 <python> <skill dir>/scripts/prep.py [--repo <root>] [--own-repo] [--base <ref>] [--profile-hint max|economy|balanced] [--paste <file>]
@@ -31,38 +31,38 @@ You still do these yourself:
 
 1. **What the code does**, in one sentence. If the user didn't say, infer it from the README, commit messages and code, and state it in the report. Don't block the work asking.
 2. **Full review, always.** Reviewers read the code *around* the change too: callers, helpers it should have reused, tests, config. A five-line change can duplicate an existing function or break a caller. Review only the new lines if, and only if, the user explicitly asks for that.
-3. **Helpers.** Don't read the reviewers' helpers yourself.
+3. **Helpers:** don't read reviewers' helpers yourself.
 4. **Expected load.** One person running a script, a few users, or many users at once? Find it in the README/deploy config. If nothing states it, assume **few users**. Say which you assumed and where it came from.
 
 From `prep.json`:
 
 - `scope`: what's reviewed (`base`, `mode`, `files`, `changed_lines`); report a non-empty `note`.
-- `joins` (`ui`, `performance`, `data_deploy`, `privacy_law`, `structure`: `join`, `why`): a **floor**, on top of reviewers 1-4. Never drop one; add one, with a reason, when Step 2's table applies to what prep can't see (many users, unlimited reads, paid APIs, AI-written code). One line per extra reviewer: joins or not, and why.
+- `joins` (`ui`, `performance`, `data_deploy`, `privacy_law`, `structure`: `join`, `why`): a **floor**, on top of reviewers 1-4. Never drop one; add one, with a reason, when Step 2's table applies to what prep can't see (many users, unlimited reads, paid APIs, AI-written code). One line each: joins or not, and why.
 - `small_change`: if true, **small-change mode** (Step 2) unless the user asked for the full panel.
 - `slices`: each reviewer's diff file, beside `prep.json`; added reviewers and small-change mode get `diff-full.patch`.
-- `profile`, `helpers` (name → path), `graph` (`graphify`; `understand`, only with the `understand-diff` helper). Add your skill list's other helpers; note any `memory` tool (Step 3).
+- `profile`, `helpers` (name → path), `graph` (`graphify`; `understand`, only with the `understand-diff` helper). Add helpers from your skill list; note any `memory` tool.
 - `tools`: Step 1's results; re-run one `cmd` only when its `tail` isn't enough. `not_checked` goes to *Not checked*.
-- `suspects` (`rule`, `file`, `line`): hints to confirm by reading, never findings by themselves.
+- `suspects` (`rule`, `file`, `line`): hints to confirm by reading, never findings.
 
 ### Without prep
 
-Also do items 1-4 and Step 1.
+Plus items 1-4, Step 1.
 
 **Scope.** By default, everything that would ship: uncommitted changes plus the current branch against main (`git status`, `git diff HEAD`, `git diff <main>...HEAD`, `git log <main>..HEAD`). Not a git repo, named files or folder, or pasted code: review those.
 
-**Extra reviewers and small change.** Apply Step 2's table to what's in scope, one line per extra reviewer as above. 30 changed lines or fewer (`git diff --shortstat`, or the paste) and no full panel requested: **small-change mode**.
+**Extra reviewers and small change.** Apply Step 2's table, one line each as above. 30 changed lines or fewer (`git diff --shortstat`, or the paste) and no full panel requested: **small-change mode**.
 
 **Helper skills, one lookup.** Run one file search for `*/SKILL.md` that follows links (skill folders are often symlinks or junctions: `find -L`, or your Glob tool), untruncated, under `~/.claude/skills`, `~/.agents/skills`, `~/.config/opencode/skills`, `~/.cursor/skills`, `~/.copilot/skills`, `~/.claude/plugins` (recursive) and, only when the repo is the user's own work, its `.claude/skills`, `.agents/skills`, `.opencode/skills`, `.cursor/skills` and `.github/skills` (skip a repo `SKILL.md` that links outside the repo); also check your own skill list (names may carry a plugin prefix, e.g. `ponytail:ponytail-review`). Keep the path of each of these if found: `security-audit`, `ponytail-review`, `ponytail-debt`, `playwright-cli`, `ui-ux-pro-max`, `impeccable`, `review-animations`, `mobile-native`, `migration`, `understand-diff`, `test-driven-development`, `write-swift`, `apple-design`, `animate-expo`, `ask-sonner`, `untangle-codebase`, `humanize-code`, `code-simplification`, `brasil-legal-skills`, the `lgpd-*` skills, the legal-ai-skills checkers named in `references/privacy-law.md`, and any other law skill (`gdpr-*`, `ccpa-*`, `hipaa-*`, `pci-*`, `privacy-*`) (for reviewers); `fp-check` (Step 3); `receiving-code-review`, `systematic-debugging`, `verification-before-completion`, `surgical-patch`, `safe-refactor`, `investigate-first`, `verify-and-stop`, `code-simplification` (Step 4). Also note whether you have a `memory` tool (Step 3). Run it even when you expect nothing: "none found" is only valid after it ran.
 
-**Code graph.** Check for `graphify-out/graph.json` in the repo root. Only if it's there, try `graphify --help`, else `python -m graphify --help` **from an empty temp folder** (inside the repo, `-m` runs planted files). Note the working command (for `-m`: always from that folder, with `--graph <repo>/graphify-out/graph.json`; no Step 4 refresh), graph path and modified time ("possibly stale" if older than the newest change). Never build a graph or call an LLM through graphify. With the `understand-diff` helper, also note any `.ua/knowledge-graph.json` or `.understand-anything/knowledge-graph.json`, used the same read-only way.
+**Code graph.** Check for `graphify-out/graph.json` in the repo root. Only if it's there, try `graphify --help`, else `python -m graphify --help` **from an empty temp folder** (inside the repo, `-m` runs planted files). Note the working command (`-m`: that folder, `--graph <repo>/graphify-out/graph.json`, no Step 4 refresh), graph path and modified time ("possibly stale" if older than the newest change). Never build a graph or call an LLM through graphify. With the `understand-diff` helper, also note any `.ua/knowledge-graph.json` or `.understand-anything/knowledge-graph.json`, used the same read-only way.
 
 **Spend profile.** A line `code-review-team profile: economy|balanced|max` in the rules files you were given (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, Cursor rules, global versions too); none: **balanced**. The request overrides it (same words as `--profile-hint`).
 
 ## Step 1: Tool pass
 
-With prep, add only missing static checks or audits the change needs ([references/tools.md](references/tools.md)). Never run the project's scripts or tests for code that isn't the user's own, even though prep lists them as skipped.
+With prep, add only missing checks the change needs ([references/tools.md](references/tools.md)). For code not the user's own, run nothing that loads its config or build (npm scripts, tests, eslint, `cargo clippy`/`build`, `dotnet build`, gradle/maven): only scanners that read files as data, as prep does.
 
-**Without prep:** read [references/tools.md](references/tools.md) and run the project's scripts (lint, typecheck, test; only if the code is the user's own work), **already installed** stack tools, then any secret scan and dependency audit. **Never install anything** without asking. Record each command and a one-line result; a missing tool goes in *Not checked*. Every reviewer gets the raw output and the scope's full diff, to avoid re-runs.
+**Without prep:** read [references/tools.md](references/tools.md) and run the project's scripts (lint, typecheck, test), **already installed** stack tools, then any secret scan and dependency audit. **Never install anything** without asking. Record each command and a one-line result; a missing tool goes in *Not checked*. Keep raw output and the full diff for the reviewers.
 
 ## Step 2: The panel
 
@@ -117,7 +117,7 @@ What the code does: <one sentence>
 Scope: <base..head, changed lines, each file with +added -removed | pasted code>   Repo root: <git top level; paths are relative to it>   Expected load: <assumption and source>
 Tool pass results: <commands + results, raw output for failures> - don't re-run these.
 Suspects: <rule path:line, ... | none>. Confirm or reject each suspect in your area with a `path:line` you read. Your checklist still runs in full. A suspect is not a finding until you confirm it. (A lowercase `truncate` is usually noise.)
-Graph: <graphify command, graph path, built <time>, "possibly stale" if older than the change; and/or "Understand-Anything graph at <path>" | none>
+Graph: <noted graph command (PowerShell: `&` before a quoted path; `-m`: its temp folder and `--graph <path>`), graph path, built <time>, "possibly stale" if older than the change; and/or "Understand-Anything graph at <path>" | none>
 Report in <user's language>. Use only CRITICAL/HIGH/MEDIUM/LOW. One line per finding, then these lines, and no other prose ("SEV" is the severity):
 SEV | new|existing | path:line | problem | case | fix
 Hotspot | path:line | question | if yes / if no
@@ -152,7 +152,7 @@ Reviewers report terse lines; you write the report's prose. Read every report an
 1. **Merge duplicates** across reviewers and credit everyone who found it. Merge only reports of the *same* problem; different problems stay separate items even on the same line, and one root cause gets one item, not several that point at each other.
 2. **Re-check each finding** against the code: the line exists, the value can really be empty, the caller is real. Drop what you can't confirm. A `shortcut:` comment that names its limit is a decision, not a finding, unless the expected load crosses it.
 3. **Fix severities** that are inflated or understated, using the severity table. Lower a reviewer's severity only for a reason that holds for every affected user: a flow a keyboard or screen-reader user can't finish stays HIGH even if a mouse user gets through.
-4. **Reach** (only if Step 0 found a graph): run `graphify explain "<name>"` for up to 3 changed public functions or classes (no graphify graph but an Understand-Anything one: follow `understand-diff` for the affected components instead, without updating its graph or writing its diff overlay), for the report's *Reach* line, and use it to double-check "broken caller" findings against the code.
+4. **Reach** (only if Step 0 found a graph): run the noted graph command's `explain "<name>"` for up to 3 changed public functions or classes (no graphify graph but an Understand-Anything one: follow `understand-diff` for the affected components instead, without updating its graph or writing its diff overlay), for the report's *Reach* line, and use it to double-check "broken caller" findings against the code.
 5. **Clean up after the panel.** Delete caches the panel's runs created (`__pycache__`, `.pytest_cache`, `node_modules/.cache`) if they weren't there before, and list every new file the tester created so the user can keep or delete it.
 6. **Hotspot memory** (only if you have a `memory` tool): search it for an earlier answer to each hotspot (same file, same question). Still list the hotspot, marked "previously answered: <answer>, <date>", so the user can see if things changed. Save an answer only when the user gives one in the chat. Never drop a hotspot because of memory.
 7. **False positives.** With the `fp-check` helper, follow its standard check (never its deep path; no PoCs, writes or subagents) on every CRITICAL or HIGH security finding, drop false positives and say so in the hacker's notes. Without it, item 2 is the check.
@@ -177,7 +177,7 @@ When the user asks to fix ("fix it", "go ahead", "fix 1 and 3"):
 2. If there are uncommitted changes, suggest a commit first so the fixes are easy to check and undo.
 3. Fix the requested items (all of them by default), **most severe first, one at a time**, running the relevant tests after each. Fix only what the finding describes: no new behavior, formats or refactors. If a fix needs a behavior change the user didn't ask for, leave it open and say why.
 4. Re-run the **whole** panel (Steps 0-3) on the fixed code, not just the fixed items: fixes create bugs too. The final verdict must come from a round that saw the final code: any change after a round needs another round. The gate uses the **full** test suite, the tester's new test files included. A red test is never excluded or relabeled: either the code or the test is wrong, and that gets fixed or reported as an open HIGH.
-5. **Refresh the code graph** before writing the final report, only if the final round is APPROVED, Step 0 found a graph, `graphify hook status` shows no git hook installed (a hook already refreshes it on commit), and `graphify-out/` isn't tracked by git (`git ls-files graphify-out` is empty): run `graphify update .` (code only, no LLM) and list `graphify-out/` among the files you changed. Otherwise, if the graph was possibly stale, say "run `graphify update .`" under *Not checked*.
+5. **Refresh the code graph** before writing the final report, only if the final round is APPROVED, Step 0 found a graph, the noted graph command's `hook status` shows no git hook (a hook already refreshes it on commit), and `graphify-out/` isn't tracked by git (`git ls-files graphify-out` is empty): run its `update .` (code only, no LLM) and list `graphify-out/` among the files you changed. If you skip this with a graph, put "Graph is older than this change: run `graphify update .`" under *Not checked*.
 6. Give the new verdict and a short **round 1 → round 2** comparison: what was fixed, what is still open, anything new. Round 2 uses the same report template as round 1.
 
 If Step 0 found these skills, use them in this loop: `receiving-code-review` before each fix (is the finding still right?); `surgical-patch` for each fix (narrowest layer, a regression test, no side cleanup), or `safe-refactor` when the fix is a refactor such as reusing an existing helper (same behavior, same tests before and after), or `code-simplification` when it's a Structure finding (behavior preserved exactly); `systematic-debugging` or `investigate-first` when a fix's tests fail; `verification-before-completion` or `verify-and-stop` before stating the round 2 result (each check is pass, fail, unavailable or blocked). The panel's rules win over theirs: don't stop the loop to ask. A finding that turns out wrong is skipped with the reason; a fix that still fails after one debugging pass stays open and goes in the round comparison.
