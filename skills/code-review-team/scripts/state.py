@@ -31,7 +31,7 @@ SECRET = re.compile("(?:%s)[^|]*" % "|".join(SECRETS))
 
 
 # to take the value itself out of a flagged line; unquoted ones need a digit, so code such as input() isn't one
-NAMED = r"""(?i:(?:password|passwd|pwd|secret|token|api[_-]?key)[\w-]*["']?\s*[:=]\s*)"""
+NAMED = r"""(?i:(?:password|passwd|pwd|secret|token|api[_-]?key)[\w-]*(?<!tokens)["']?\s*[:=]\s*)"""
 VALUES = tuple(re.compile(pattern) for pattern in (
     NAMED + r"""(["'`])([^"'`]{4,})\1""",
     NAMED + r"""()((?=[^\s"'`;,]*\d)[^\s"'`;,()\[\]{}]{4,})""",
@@ -58,13 +58,23 @@ def secret_values(prep_json, run):
             for path, number in re.findall(r"File:\s+(.+?)\s*\n(?:.*\n)*?Line:\s+(\d+)", tool.get("tail") or ""):
                 flagged = code_line(run["root"], path, int(number))
                 found += [(pattern, flagged) for pattern in VALUES + FLAGGED]
-    return {match[1] for pattern, line in found for match in pattern.findall(line)}
+    # bare numbers are limits and ports more often than secrets, and would blank line numbers
+    return {match[1] for pattern, line in found for match in pattern.findall(line) if not match[1].isdigit()}
 
 
-def mask(text, values=()):
+def mask_values(text, values):
+    """Whole values only: a password "test" must not eat into test_users."""
     for value in sorted(values, key=len, reverse=True):
-        text = text.replace(value, "***")
-    return SECRET.sub("***", text)
+        text = re.sub(r"(?<!\w)%s(?!\w)" % re.escape(value), "***", text)
+    return text
+
+
+def mask(line, values=()):
+    """A finding line. Severity, tag and path:line are never touched by the values, only by the patterns."""
+    fields = line.split(" | ", 3)
+    if len(fields) == 4:
+        fields[3] = mask_values(fields[3], values)
+    return SECRET.sub("***", " | ".join(fields))
 
 
 def round_file(cache_dir, round_):
@@ -156,7 +166,7 @@ def save(prep_json, findings):
         number = re.match(r"\d*", number).group()
         key = fingerprint(path, problem, code_line(run["root"], path, int(number or 0) or 10 ** 9))
         if key in known and key not in printed:
-            print("%s | %s | still present (first seen %s)" % (location, mask(problem, values), known[key]))
+            print("%s | %s | still present (first seen %s)" % (location, SECRET.sub("***", mask_values(problem, values)), known[key]))
             printed.add(key)
         elif key not in known:
             known[key] = time.strftime("%Y-%m-%d")

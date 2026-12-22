@@ -443,6 +443,12 @@ class PrepTest(unittest.TestCase):
         self.write("test_panel_new.py", "z = 1\n" * 400)
         self.assertIn("100 lines", self.prep("--round", "3")["full"])
 
+    def test_an_edited_panel_named_file_from_main_counts(self):
+        self.feature({"b.py": "x = 1\n"}, base={"test_panel_mine.py": "y = 1\n"})
+        state.save_findings(self.prep()["state_dir"], 1, "senior", [])
+        self.write("test_panel_mine.py", "y = 2\n" * 100)
+        self.assertIn("101 lines", self.prep("--round", "2")["full"])
+
     def test_ignore_cr_flag_is_dropped_only_for_an_old_git(self):
         for error, calls in (("error: invalid option: --ignore-cr-at-eol", 2), ("fatal: bad object", 1)):
             with mock.patch.object(prep, "git", return_value=(False, "", error)) as git:

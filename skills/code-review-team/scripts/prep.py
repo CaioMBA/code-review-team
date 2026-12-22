@@ -1191,9 +1191,9 @@ def lf(lines):
     return lines and [line[:-1] if line.endswith("\r") else line for line in lines]
 
 
-def fix_size(item, first):
+def fix_size(item, panel_new):
     """Lines of the fix that count: not those of a test the panel wrote during the review, up to a limit."""
-    if item["path"] not in first and PANEL_TEST.search(item["path"]):
+    if item["path"] in panel_new and PANEL_TEST.search(item["path"]):
         return max(0, size(item) - PANEL_TEST_LINES)
     return size(item)
 
@@ -1397,6 +1397,8 @@ def prepare(args):
 
     earlier = full = None
     gone = []
+    # written during the review: round 1 never saw it, and the whole change adds it
+    panel_new = {r["path"] for r in whole_records if "\n--- /dev/null\n" in r["patch"]} - first
     if args.round > 1:
         earlier = state.load_findings(state_dir, args.round - 1)
         if args.since and overrides is not None and mode != "since":
@@ -1408,7 +1410,7 @@ def prepare(args):
         else:
             fix, lost = fix_records(records, before, hashes, locate)
             gone = [r for r in fix if not hashes[r["path"]]]
-            lines = sum(fix_size(r, first) for r in fix)
+            lines = sum(fix_size(r, panel_new) for r in fix)
             if lost:
                 full = "snapshot size cap: no earlier copy of " + ", ".join(lost[:3])
             elif lines > FULL_RERUN_LINES or any(r["skipped"] for r in fix):
@@ -1428,7 +1430,7 @@ def prepare(args):
     files = [{"path": r["path"], "lang": r["lang"],
               "added": 0 if r["binary"] else len(r["added_lines"]) + r["skipped_lines"],
               "removed": r["removed"], "binary": r["binary"]} for r in records]
-    changed_lines = sum(size(r) if args.round == 1 else fix_size(r, first) for r in records)
+    changed_lines = sum(size(r) if args.round == 1 else fix_size(r, panel_new) for r in records)
     helpers = find_helpers(root if args.own_repo else None)
     renamed = [] if args.round == 1 else [record(old) for r in records
                                           for old in re.findall(r"(?m)^rename from (.+?)\r?$", r["patch"])]

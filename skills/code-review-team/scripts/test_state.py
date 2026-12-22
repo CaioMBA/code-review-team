@@ -105,6 +105,22 @@ class StateTest(unittest.TestCase):
         self.assertIn("prints admin:*** and ***", stored)
         self.assertIn("stop printing the input", stored)
 
+    def test_value_masking_leaves_location_severity_and_longer_words_alone(self):
+        (self.repo / "c.py").write_text('password = "test"\nmax_tokens = 1000\nsecret_level = "HIGH"\n'
+                                        'stop_tokens = "halt"\npassword2 = "admin123"\n', encoding="utf-8")
+        prep_json = self.root / "prep.json"
+        prep_json.write_text(json.dumps({"round": 1, "state_dir": str(self.dir), "root": str(self.repo),
+                                         "suspects": [{"rule": "secret", "file": "c.py", "line": n}
+                                                      for n in range(1, 6)]}), encoding="utf-8")
+        findings = self.root / "findings.txt"
+        findings.write_text("tester | HIGH | new | tests/test_users.py:1000 | test_users halts at 1000: halt | "
+                            "a test logs admin:admin123 | f\n", encoding="utf-8")
+        done = subprocess.run([sys.executable, str(STATE), "save", str(prep_json), str(findings)],
+                              capture_output=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(state.load_findings(self.dir, 1)["tester"], [
+            "HIGH | new | tests/test_users.py:1000 | test_users halts at 1000: halt | a *** logs admin:*** | f"])
+
     def test_saved_findings_file_is_deleted(self):
         self.assertEqual(self.save("ui | LOW | new | a.py:1 | p | c | f\n").returncode, 0)
         self.assertFalse((self.root / "findings.txt").exists())
