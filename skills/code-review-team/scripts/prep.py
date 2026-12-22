@@ -46,7 +46,8 @@ def git(root, *args, config=()):
     """Return (ok, stdout, stderr)."""
     command = ["git", "--no-optional-locks", "-c", "core.quotepath=false", "-c", "core.fsmonitor=false",
                "-c", "core.hooksPath=" + os.devnull, "-c", "protocol.allow=never",
-               "-c", "diff.relative=false"] + list(config) + ["-C", str(root)] + list(args)
+               "-c", "diff.relative=false"] + list(config) + ["-C", str(root), "--work-tree=" + str(root)]
+    command += list(args)
     # GIT_ALLOW_PROTOCOL also beats a repo's protocol.<name>.allow, and covers git without GIT_NO_LAZY_FETCH
     env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
     try:
@@ -266,7 +267,6 @@ def git_scope(root, base_arg, since_arg, overrides, not_checked):
 # ---------- join rules ----------
 
 DOC_LANGS = {"markdown", "text"}
-LOCK_FILE = re.compile(r"(^|/)[^/]*(\.lock|-lock\.(json|yaml))$")
 
 UI_PATH = re.compile(r"\.(html?|css|scss|less|jsx|tsx|vue|svelte|astro|xaml|ejs|erb|hbs|handlebars|njk|jinja2?|j2|"
                      r"twig|pug|cshtml|razor|liquid|mustache)$|(^|/)res/layout[^/]*/[^/]+\.xml$", re.I)
@@ -302,18 +302,31 @@ REQUEST_PATH = re.compile(r"(^|/)(routes?|api|controllers?|handlers?|views|endpo
 ROUTE_CODE = re.compile(r"@(app|router|bp)\.|\b(app|router)\.(get|post|put|patch|delete)\s*\(|"
                         r"\[Http(Get|Post|Put|Delete)|@(Get|Post|Put|Delete)(Mapping)?\b")
 
-PERSONAL_WORDS = frozenset(
-    "email emails phone phones cpf cnpj ssn birth birthday birthdate address addresses consent cookie cookies "
-    "analytics track tracking tracker tax taxes inss irpf vat refund refunds cancel canceled cancelled "
-    "cancellation interest".split())
-# Compounds that contain one of those words but are not about people or law.
-NOT_PERSONAL = re.compile(r"addressof|email[_-]?template|cancel(animationframe|idlecallback)", re.I)
-# Splits camelCase, snake_case and kebab-case identifiers into words.
-WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+# Long terms match anywhere ("useremail", "is_refundable"); short ones only at the start of a word,
+# so "className", "syntax" and "private" don't match.
+PERSONAL_ANY = re.compile(r"email|phone|birth|address|consent|cookie|analytics|refund|cancel|track|interest|"
+                          r"cpf|cnpj|irpf", re.I)
+PERSONAL_PREFIXES = ("ssn", "tax", "vat", "inss")
+# Look-alikes that are not about people or law.
+NOT_PERSONAL = re.compile(r"addressof\b|email[_-]?template|cancel(animationframe|idlecallback|(lation)?_?token)|"
+                          r"backtrack|microphone|headphone|taxonom", re.I)
+# Splits camelCase, snake_case and kebab-case identifiers into words ("SSNs" stays whole).
+WORDS = re.compile(r"[A-Z]+s(?![a-z])|[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+NOT_CODE = re.compile(
+    r"(^|/)(\.gitignore|\.gitattributes|\.dockerignore|\.npmignore|\.editorconfig|LICENSE(\.(md|txt))?|NOTICE|go\.sum)$"
+    r"|(\.lock|-lock\.(json|yaml))$|\.(svg|png|jpe?g|gif|webp|ico|pdf|woff2?|ttf|zip)$", re.I)
+
+
+def personal(text):
+    text = NOT_PERSONAL.sub(" ", text)
+    if PERSONAL_ANY.search(text):
+        return True
+    words = (word.lower() for word in WORDS.findall(text))
+    return any(word in ("ip", "ips") or word.startswith(PERSONAL_PREFIXES) for word in words)
 
 
 def is_code(item):
-    return item["lang"] not in DOC_LANGS and not LOCK_FILE.search(item["path"])
+    return item["lang"] not in DOC_LANGS and not NOT_CODE.search(item["path"])
 
 
 def body(item):
@@ -354,7 +367,7 @@ def in_loop(lines, index):
 
 
 def performance_rule(item):
-    if not is_code(item) or item["lang"] in ("", "json"):
+    if not is_code(item) or item["lang"] == "json":
         return None
     lines = item["content"]
     request_path = bool(REQUEST_PATH.search(item["path"]) or ROUTE_CODE.search(body(item)))
@@ -370,10 +383,10 @@ def performance_rule(item):
 
 
 def privacy_rule(item):
-    if not is_code(item) or not item["lang"]:
+    if not is_code(item):
         return None
     for _, text in item["added_lines"]:
-        if any(word.lower() in PERSONAL_WORDS for word in WORDS.findall(NOT_PERSONAL.sub(" ", text))):
+        if personal(text):
             return "personal data or legal rule in added lines"
     return None
 
@@ -470,33 +483,33 @@ def prepare(args):
         mode = "paste"
         target, name = (root, root.name) if root else (snippet, snippet.stem)
     else:
-        ok, top, err = git(root, "rev-parse", "--show-toplevel")
-        problem, overrides = None, None
-        if ok:
-            top = Path(top.strip()).resolve()
-            if not (top / ".git").exists() or not (top == root or top in root.parents):
-                problem = "core.worktree points outside the --repo folder"
-            else:
-                root = top
+        top = next((p for p in [root] + list(root.parents)
+                    if (p / ".git" / "HEAD").is_file() or (p / ".git").is_file()), None)
+        ok, overrides, problem, ignored_worktree = False, None, "not a git repository", ""
+        if top:
+            root = top
+            ok, git_dir, err = git(root, "rev-parse", "--absolute-git-dir")
+            if ok:
+                configured = git(root, "config", "--get", "core.worktree")[1].strip()
+                if configured and (Path(git_dir.strip()) / configured).resolve() != root:
+                    ignored_worktree = "core.worktree in the repo config was ignored"
                 overrides = filter_overrides(root)
-                if overrides is None:
-                    problem = "the repo's git filter settings can't be switched off safely"
-        else:
-            problem = "not a git repository"
-            if problem not in err:
+                problem = "the repo's git filter settings can't be switched off safely"
+            else:
+                problem = "git can't read this repository"
                 not_checked.append("git unavailable: " + err.strip()[:200])
         if overrides is not None:
             base, head, mode, note, records = git_scope(root, args.base, args.since, overrides, not_checked)
         else:
-            if ok:
-                not_checked.append("git diff not run: " + problem)
             mode, note = "files", problem + "; reviewing all files"
-            if ok and root == top:  # listing runs no filters, and keeps ignored files (secrets) out
+            if ok:  # listing runs no filters, and keeps ignored files (secrets) out
+                not_checked.append("git diff not run: " + problem)
                 paths = split_z(git(root, "ls-files", "-z", "-co", "--exclude-standard")[1])
                 paths = [p for p in sorted(set(paths)) if (root / p).is_symlink() or (root / p).is_file()]
             else:
                 paths = walk_files(root, not_checked)
             records = [new_file_record(str(root / p), p, not_checked) for p in paths]
+        note = "; ".join(part for part in (note, ignored_worktree) if part)
         target, name = root, root.name
 
     records.sort(key=lambda item: item["path"])

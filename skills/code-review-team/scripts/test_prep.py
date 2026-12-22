@@ -297,10 +297,27 @@ class PrepTest(unittest.TestCase):
         other = self.repo.parent / "other"
         other.mkdir()
         (other / "private.txt").write_text("secret\n")
+        (self.repo / ".git" / "info" / "exclude").write_text(".env\n")
+        self.write(".env", "KEY=1\n")
         self.git("config", "core.worktree", other.as_posix())
         data = self.prep()
         self.assertIn("core.worktree", data["scope"]["note"])
-        self.assertEqual(self.paths(data), ["README.md", "a.py"])
+        self.assertEqual(data["scope"]["mode"], "branch")
+        self.assertEqual(self.paths(data), ["a.py"])
+
+    def test_core_worktree_parent_is_ignored(self):
+        self.feature({"a.py": "x = 1\n"})
+        (self.repo.parent / "private.txt").write_text("secret\n")
+        self.git("config", "core.worktree", self.repo.parent.as_posix())
+        self.write("new.py", "y = 1\n")
+        data = self.prep()
+        self.assertEqual(self.paths(data), ["a.py", "new.py"])
+        self.assertNotIn("secret", self.slice(data, "hacker"))
+
+    def test_subfolder_reviews_the_whole_repo(self):
+        self.feature({"src/a.py": "x = 1\n"})
+        self.repo = self.repo / "src"
+        self.assertEqual(self.paths(self.prep()), ["src/a.py"])
 
     def test_oversized_file_is_not_a_small_change(self):
         self.feature({"a.py": "x = 1\n"})
@@ -341,8 +358,25 @@ class PrepTest(unittest.TestCase):
         for name in ("a.py", "b.py", "c.py", "d.js", "f.cshtml"):
             self.assertIn(name, patch)
 
-    def test_unknown_language_skips_content_rules(self):
-        self.feature({".gitignore": "email\ncache\n"})
+    def test_privacy_matches_inside_longer_words(self):
+        lines = {"a.py": "useremail = 1", "b.py": "phonenumber = 1", "c.py": "dateofbirth = 1",
+                 "d.py": "is_refundable = 1", "e.py": "refunded = 1", "f.py": "taxable = 1", "g.py": "ssns = []",
+                 "h.js": "const userSSNs = []", "i.py": "ip = remote", "j.cc": "log(user.email);",
+                 "k.vb": "Log(user.email)", "l.graphql": "email: String", "m.kts": "val email = x"}
+        self.feature({name: text + "\n" for name, text in lines.items()})
+        patch = self.slice(self.prep(), "privacy_law")
+        for name in lines:
+            self.assertIn("b/" + name, patch)
+
+    def test_privacy_lookalikes_inside_longer_words(self):
+        self.feature({"a.js": "headphones = 1\nel.className = x\nconst backtrack = microphone\n",
+                      "b.cs": "Task Run(CancellationToken cancellationToken)\n"})
+        data = self.prep()
+        self.assertFalse(data["joins"]["privacy_law"]["join"], data["joins"]["privacy_law"]["why"])
+
+    def test_non_code_files_skip_content_rules(self):
+        self.feature({".gitignore": "email\ncache\n", ".editorconfig": "email\n", "LICENSE": "email\ncache\n",
+                      "go.sum": "email cache\n", "logo.svg": "<svg>email</svg>\n"})
         data = self.prep()
         self.assertFalse(data["joins"]["privacy_law"]["join"])
         self.assertFalse(data["joins"]["performance"]["join"])
