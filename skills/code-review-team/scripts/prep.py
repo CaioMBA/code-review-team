@@ -8,6 +8,7 @@ programs found inside the repo are not used, and its own scripts run only with -
 """
 import argparse
 import base64
+import difflib
 import hashlib
 import json
 import os
@@ -40,7 +41,8 @@ EXTRA_ROLES = ("ui", "performance", "data_deploy", "privacy_law", "structure", "
 DOCS_LINES = 40
 # main language -> stack skills; the stack expert joins only when one of them is installed
 STACK_SKILLS = {"csharp": ("dotnet-patterns", "csharp-testing"), "swift": ("write-swift",)}
-SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "target", ".next"}
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "target", ".next",
+             ".pytest_cache", ".ruff_cache", ".mypy_cache"}  # a tool run must not look like part of a fix
 
 LANGS = {
     ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "jsx",
@@ -1153,15 +1155,76 @@ def file_hash(path):
     return digest.hexdigest()
 
 
+SNAPSHOT_FILE_BYTES, SNAPSHOT_BYTES = 256 * 1024, 2 * 1024 * 1024
+
+
+def snapshot_texts(paths, locate):
+    """({path: lines} for the next round's fix diff, [paths left out by the size caps])."""
+    texts, capped, room = {}, [], SNAPSHOT_BYTES
+    for path in paths:
+        try:
+            lines, binary, too_large = read_text(str(locate(path)))
+        except OSError:
+            continue
+        size = sum(len(line.encode("utf-8")) + 1 for line in lines)
+        if too_large or size > min(SNAPSHOT_FILE_BYTES, room):
+            capped.append(path)
+        elif not binary:
+            texts[path] = lines
+            room -= size
+    return texts, capped
+
+
+def diff_record(path, old, new):
+    """A record of what changed between two copies; None for a copy that isn't there."""
+    body = difflib.unified_diff(old or [], new or [], "/dev/null" if old is None else "a/" + path,
+                                "/dev/null" if new is None else "b/" + path, lineterm="")
+    item = parse_patch("diff --git a/%s b/%s\n" % (path, path) + "".join(line + "\n" for line in body))[0]
+    item["content"] = new or []
+    return item
+
+
+def fix_records(records, before, hashes, locate):
+    """(what changed since the round before, [changed files that round has no copy of because of the cap]).
+
+    records: this round's scope, which also supplies files that round did not have.
+    """
+    current = {item["path"]: item for item in records}
+    old, texts = before["files"], before.get("text", {})
+    fix, lost = [], []
+    for path in sorted(set(old) | set(current)):
+        if path in old and old[path] == hashes[path]:
+            continue
+        item = current.get(path)
+        if path in old and (path in texts or old[path] is None):
+            try:
+                lines, binary, too_large = read_text(str(locate(path))) if hashes[path] else (None, False, False)
+            except OSError:
+                lines, binary, too_large = [], False, True
+            if binary or too_large:
+                item = item or record(path, binary=binary)
+                item["skipped"] = item["skipped"] or ("file too large to analyse: " + path if too_large else None)
+            else:
+                item = diff_record(path, texts.get(path), lines)
+        elif path in old:  # binary, or over the cap
+            if path in before.get("capped", []):
+                lost.append(path)
+            item = item or record(path, binary=True)
+        fix.append(item)
+    return fix, lost
+
+
 def rerun_roles(joins, earlier, full):
     """earlier: the previous round's {role: [line]}. The join rules ran on the fix diff only."""
     result = {}
     for role in dict.fromkeys(ALWAYS + tuple(joins) + tuple(earlier or ())):  # the lead may have added one
         area = joins.get(role, {"join": False})
         lines = (earlier or {}).get(role, [])
-        why = (full or ("always re-runs" if role in RERUN_ALWAYS else "")
-               or ("had findings last round" if lines else "")
-               or (area["why"] if area["join"] else ""))
+        if full:  # everyone this change has a use for, not every role there is
+            why = full if role in ALWAYS or lines or area["join"] else ""
+        else:
+            why = ("always re-runs" if role in RERUN_ALWAYS else
+                   "had findings last round" if lines else area["why"] if area["join"] else "")
         result[role] = {"rerun": bool(why), "why": why or "fix didn't touch its area, no earlier findings",
                         "earlier": lines}
     return result
@@ -1229,13 +1292,14 @@ def prepare(args):
     root = Path(args.repo).resolve() if args.repo else None
     base = head = diff_from = overrides = None
     note = ""
-    whole = state_dir = None  # whole: (records, mode, diff_from) of the whole change, when records is only the fix
+    whole = state_dir = None  # whole: the scope of the whole change, when records is only what --since shows
     before = {}
 
     def state_folder(target, name, branch):
         key = hashlib.sha1(branch.encode("utf-8", "surrogateescape")).hexdigest()[:8]
         folder = cache_parent(target, name) / ("branch-" + key)
         state.forget_from(folder, args.round)
+        state.forget_snapshots_before(folder, args.round - 1)
         return folder, state.read_json(state.snapshot_file(folder, args.round - 1)) or {}
 
     if args.paste:
@@ -1267,7 +1331,7 @@ def prepare(args):
             base, head, mode, note, records, diff_from = git_scope(root, args.base, None, overrides, not_checked,
                                                                    before.get("from"))
             if args.since:
-                whole = records, mode, diff_from
+                whole = records, mode, diff_from, base, note
                 base, head, mode, note, records, diff_from = git_scope(root, args.base, args.since, overrides,
                                                                        not_checked)
         else:
@@ -1282,37 +1346,55 @@ def prepare(args):
         note = "; ".join(part for part in (note, ignored_worktree) if part)
         target, name = root, root.name
 
-    whole_records, whole_mode, whole_from = whole or (records, mode, diff_from)
-    if not args.paste:  # hashes, so a fix round can tell which files changed since the round before
-        old = before.get("files", {})
-        hashes = {path: file_hash(root / path) for path in set(old) | {r["path"] for r in whole_records + records}}
-        start = before.get("from") or (ALL_FILES if whole_mode == "files" else whole_from)
-        state.write_json(state.snapshot_file(state_dir, args.round), {"from": start, "files": hashes})
-        if mode == "since":  # git can't tell for files that were untracked or uncommitted at that round
-            records = [r for r in records if r["path"] not in old or old[r["path"]] != hashes[r["path"]]]
+    whole_records, whole_mode, whole_from, whole_base, whole_note = whole or (records, mode, diff_from, base, note)
+
+    def locate(path):
+        if args.paste:  # only the pasted file exists; another name from an earlier round reads as gone
+            return snippet if path == snippet.name else snippet / path
+        return root / path
+
+    old = before.get("files", {})
+    paths = sorted(set(old) | {r["path"] for r in whole_records + records})
+    hashes = {path: file_hash(locate(path)) for path in paths}
+    texts, capped = snapshot_texts(paths, locate)
+    start = None if args.paste else before.get("from") or (ALL_FILES if whole_mode == "files" else whole_from)
+    state.write_json(state.snapshot_file(state_dir, args.round),
+                     {"from": start, "files": hashes, "text": texts, "capped": capped})
+
+    earlier = full = None
+    if args.round > 1:
+        earlier = state.load_findings(state_dir, args.round - 1)
+        if args.since and overrides is not None and mode != "since":
+            full = "no fix diff: " + (note or mode)
+        elif earlier is None:
+            full = "no saved findings for round %d" % (args.round - 1)
+        elif "text" not in before:
+            full = "no fix diff: no snapshot of round %d" % (args.round - 1)
+        else:
+            fix, lost = fix_records(records, before, hashes, locate)
+            lines = sum(len(r["added_lines"]) + r["removed"] for r in fix)
+            if lost:
+                full = "snapshot size cap: no earlier copy of " + ", ".join(lost[:3])
+            elif lines > FULL_RERUN_LINES or any(r["skipped"] for r in fix):
+                full = "fix diff is %d lines (full re-run above %d)" % (lines, FULL_RERUN_LINES)
+        if full:  # the lead gets the whole change from this same run
+            records, mode, base, note = whole_records, whole_mode, whole_base, whole_note
+        else:
+            records = fix
+            note = "; ".join(part for part in (note, "files and diff: changes since round %d" % (args.round - 1)) if part)
 
     records.sort(key=lambda item: item["path"])
-    whole_records = sorted(whole_records, key=lambda item: item["path"]) if whole else records
+    whole_records = sorted(whole_records, key=lambda item: item["path"])
     files = [{"path": r["path"], "lang": r["lang"],
               "added": 0 if r["binary"] else len(r["added_lines"]) + r["skipped_lines"],
               "removed": r["removed"], "binary": r["binary"]} for r in records]
     changed_lines = sum(f["added"] + f["removed"] for f in files)
     helpers = find_helpers(root if args.own_repo else None)
-    joins, matched, left_out = join_reviewers(records, changed_lines, helpers, cap=not args.since)
+    joins, matched, left_out = join_reviewers(records, changed_lines, helpers, cap=args.round == 1)
 
     folder = run_folder(cache_parent(target, name))
-    fix_round = {}
-    if args.since:
-        earlier = state.load_findings(state_dir, args.round - 1)
-        full = None
-        if mode != "since":
-            full = "no fix diff: " + (note or mode)
-        elif earlier is None:
-            full = "no saved findings for round %d" % (args.round - 1)
-        elif changed_lines > FULL_RERUN_LINES or any(r["skipped"] for r in records):
-            full = "fix diff is %d lines (full re-run above %d)" % (changed_lines, FULL_RERUN_LINES)
-        fix_round = {"full": full, "rerun": rerun_roles(joins, earlier, full)}
-    if fix_round:
+    fix_round = {"full": full, "rerun": rerun_roles(joins, earlier, full)} if args.round > 1 else {}
+    if fix_round and not full:
         write_patch(folder, "diff-fix.patch", records)
         slices = {role: "diff-fix.patch" for role, value in fix_round["rerun"].items() if value["rerun"]}
     else:
@@ -1322,6 +1404,9 @@ def prepare(args):
             if items:
                 slices[role] = "diff-%s.patch" % role
                 write_patch(folder, slices[role], items)
+        for role, value in fix_round.get("rerun", {}).items():
+            if value["rerun"]:
+                slices.setdefault(role, "diff-full.patch")
 
     suspects = find_suspects(whole_records, not_checked)
     tools = []
@@ -1364,7 +1449,7 @@ def main():
     parser.add_argument("--repo")
     parser.add_argument("--base")
     parser.add_argument("--since", help="review what changed after this commit (a fix round's starting point)")
-    parser.add_argument("--round", type=int, help="fix round number, required with --since")
+    parser.add_argument("--round", type=int, help="fix round number, 2 and up; required with --since")
     parser.add_argument("--paste")
     parser.add_argument("--profile-hint")
     parser.add_argument("--own-repo", action="store_true", help="the repo is the user's own work: run its lint and test scripts")

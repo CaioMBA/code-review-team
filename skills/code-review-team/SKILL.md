@@ -186,14 +186,14 @@ Read [references/report-template.md](references/report-template.md) now, copy it
 On "fix it", "go ahead", "fix 1 and 3":
 
 1. **Show round 1 first**: its full report before changing any file, even if asked to fix in one go.
-2. With uncommitted changes, suggest a commit. Before each round's fixes, note the base ref: `git stash create` (user's own work only), else or if empty `git rev-parse HEAD`.
+2. With uncommitted changes, suggest a commit.
 3. Fix the requested items (default all), **most severe first, one at a time**, testing after each. Fix only what the finding describes. Leave open, saying why, anything that needs an unrequested behavior change.
-4. **Round 2+:** run prep with the same flags plus `--since <ref> --round <N>`, then Steps 0-3, except:
+4. **Round 2+:** on every fix round, with or without git, run prep with the same flags plus `--round <N>`, then Steps 0-3, except:
    - Start only roles with `rerun: true` (hacker, senior, tester always; others if the fix touched their area or they had findings), a floor, grouped as in round 1.
-   - Each gets the shared block, `diff-fix.patch` and after `Diff:` "Earlier findings: <its `earlier` lines>. Say for each: fixed, still open, or wrong. **new** means new in the whole change."
+   - Each gets the shared block, its `slices` diff and after `Diff:` "Earlier findings: <its `earlier` lines>. Say for each: fixed, still open, or wrong. **new** means new in the whole change."
    - The **full** test suite runs every round, new test files included; never exclude or relabel a red test: fix it or report HIGH.
    - Re-check every earlier CRITICAL and HIGH yourself. Carry other open findings nobody re-ran, marked "not re-checked: fix didn't touch its area", and save them.
-   - **Full re-run** (whole panel, prep with `--round <N>`, no `--since`) if `full` is set (its value says why: fix diff over 90 lines, 3× small change), the user asks for a full re-review, or without prep.
+   - **Full re-run:** if `full` is set (its value says why: fix diff over 90 lines, 3× small change), prep already gives the whole change. If the user asks for a full re-review, run prep without `--round`. Without prep, run the whole panel. Prep's cache keeps code copies.
    - The final verdict needs a round that saw the final code.
 5. **Code graph:** on APPROVED with a graph, if the noted graph command's `hook status` shows no hook and `git ls-files graphify-out` is empty, run its `update .` and list `graphify-out/` as changed; else put "Graph is older than this change: run `graphify update .`" under *Not checked*.
 6. Give the verdict, a short **round 1 → round 2** comparison (fixed, still open, new), same template.

@@ -58,6 +58,13 @@ def forget_from(cache_dir, round_):
             path.unlink()
 
 
+def forget_snapshots_before(cache_dir, round_):
+    """Snapshots hold code, so only the ones a fix round still reads are kept."""
+    for path in (Path(cache_dir) / "state").glob("snapshot-*.json"):
+        if int(path.stem.rsplit("-", 1)[1]) < round_:
+            path.unlink()
+
+
 def save_findings(cache_dir, round_, role, lines):
     data = read_json(round_file(cache_dir, round_)) or {}
     data[role] = [SECRET.sub("***", line) for line in lines]

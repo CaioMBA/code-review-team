@@ -148,6 +148,7 @@ class PrepTest(unittest.TestCase):
 
     def test_since(self):
         self.feature({"a.py": "x = 1\n"})
+        state.save_findings(self.prep()["state_dir"], 1, "senior", [])
         self.commit({"b.py": "y = 1\n"})
         data = self.prep("--since", "HEAD~1", "--round", "2")
         self.assertEqual(data["scope"]["mode"], "since")
@@ -203,7 +204,7 @@ class PrepTest(unittest.TestCase):
         self.write("a.py", "x = 1\n" * 92)
         data = self.round_two(ref)
         self.assertIn("91 lines", data["full"])
-        self.assertIn("performance", self.rerun(data))
+        self.assertEqual(data["slices"]["hacker"], "diff-full.patch")
 
     def test_missing_findings_or_ref_re_runs_everyone(self):
         ref = self.round_one({"a.py": "x = 1\n"})
@@ -217,7 +218,7 @@ class PrepTest(unittest.TestCase):
         self.assertIn("no saved findings", self.round_two(ref)["full"])
 
     def test_fix_round_still_checks_the_whole_change(self):
-        ref = self.round_one({"a.py": 'password = "hunter2hunter2"  \n', "b.py": "x = 1\n"}, findings={})
+        ref = self.round_one({"a.py": 'password = "hunter2hunter2"  \n', "b.py": "x = 1\n"}, findings={"senior": []})
         self.write("b.py", "x = 2\n")
         data = self.round_two(ref)
         self.assertEqual(self.paths(data), ["b.py"])
@@ -248,7 +249,76 @@ class PrepTest(unittest.TestCase):
         self.assertEqual(self.paths(data), ["b.py"])
         self.assertIn("a.py", [s["file"] for s in data["suspects"]])
         data = self.prep("--round", "2")
-        self.assertEqual((data["scope"]["mode"], self.paths(data)), ("files", ["a.py", "b.py"]))
+        self.assertEqual(self.paths(data), ["b.py"])
+        self.assertIn("a.py", [s["file"] for s in data["suspects"]])
+
+    def plain(self, files):
+        """Round 1 of a folder that is no git repo."""
+        self.env["GIT_CEILING_DIRECTORIES"] = str(self.repo.parent)
+        for name, text in files.items():
+            self.write(name, text)
+        return self.prep()
+
+    def test_non_git_fix_round_re_runs_only_what_the_fix_needs(self):
+        first = self.plain({"app.py": "x = 1\n", "util.py": "y = 1\n", "users.py": "email = None\n"})
+        self.assertTrue(first["joins"]["privacy_law"]["join"])
+        finding = "LOW | new | util.py:1 | p | c | f"
+        state.save_findings(first["state_dir"], 1, "confused_user", [finding])
+        self.write("app.py", "x = 1\n" + "a = 1\n" * 20)
+        self.write("util.py", "y = 2\n" + "b = 1\n" * 20)
+        self.write("migrations/002.sql", "ALTER TABLE t ADD c int;\n" * 18)
+        data = self.prep("--round", "2")
+        self.assertIsNone(data["full"])
+        self.assertEqual(self.paths(data), ["app.py", "migrations/002.sql", "util.py"])
+        self.assertEqual(data["scope"]["changed_lines"], 60)
+        self.assertEqual(self.rerun(data), {"hacker", "senior", "tester", "confused_user", "data_deploy"})
+        patch = self.slice(data, "hacker")
+        self.assertIn("-y = 1\n+y = 2", patch)
+        self.assertNotIn("users.py", patch)
+        self.assertEqual(set(data["slices"].values()), {"diff-fix.patch"})
+
+    def test_non_git_large_fix_re_runs_the_whole_change(self):
+        first = self.plain({"a.py": "x = 1\n", "users.py": "email = None\n", "gone.py": "z = 1\n"})
+        state.save_findings(first["state_dir"], 1, "senior", [])
+        (self.repo / "gone.py").unlink()
+        data = self.prep("--round", "2")
+        self.assertEqual((self.paths(data), data["scope"]["files"][0]["removed"]), (["gone.py"], 1))
+        self.write("a.py", "x = 1\n" * 100)
+        data = self.prep("--round", "2")
+        self.assertIn("full re-run above 90", data["full"])
+        self.assertEqual(self.paths(data), ["a.py", "users.py"])
+        self.assertIn("privacy_law", self.rerun(data))
+        self.assertNotIn("performance", self.rerun(data))
+        self.assertIn("users.py", self.slice(data, "hacker"))
+
+    def test_untracked_file_counts_only_its_fix_lines(self):
+        self.feature({"a.py": "x = 1\n"})
+        self.write("new.py", "y = 1\n" * 50)
+        state.save_findings(self.prep()["state_dir"], 1, "senior", [])
+        self.write("new.py", "y = 1\n" * 52)
+        for data in (self.round_two("HEAD"), self.prep("--round", "2")):
+            self.assertIsNone(data["full"])
+            self.assertEqual((self.paths(data), data["scope"]["changed_lines"]), (["new.py"], 2))
+
+    def test_snapshot_cap(self):
+        big = "x = 1\n" * 50000
+        first = self.plain({"a.py": "x = 1\n", "big.py": big})
+        state.save_findings(first["state_dir"], 1, "senior", [])
+        self.write("a.py", "x = 2\n")
+        self.assertIsNone(self.prep("--round", "2")["full"])  # an unchanged big file needs no copy
+        self.write("big.py", big + "y = 1\n")
+        data = self.prep("--round", "2")
+        self.assertIn("size cap", data["full"])
+        self.assertIn("big.py", data["full"])
+
+    def test_snapshot_total_cap_and_old_snapshots(self):
+        first = self.plain({"f%d.py" % n: "x = 1\n" * 40000 for n in range(10)})
+        snapshot = json.loads(state.snapshot_file(first["state_dir"], 1).read_text(encoding="utf-8"))
+        self.assertEqual((len(snapshot["text"]), snapshot["capped"]), (8, ["f8.py", "f9.py"]))
+        self.prep("--round", "2")
+        self.prep("--round", "3")
+        self.assertFalse(state.snapshot_file(first["state_dir"], 1).exists())
+        self.assertTrue(state.snapshot_file(first["state_dir"], 2).exists())
 
     def test_since_needs_a_fix_round(self):
         self.feature({"a.py": "x = 1\n"})
