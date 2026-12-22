@@ -2,7 +2,7 @@
 
 Hard evidence before opinions. Rules:
 
-- **Project scripts first.** If `package.json` scripts, a `Makefile`, `justfile`, `pyproject.toml`, `tox.ini`, `composer.json` or CI config (`.github/workflows/*`) defines lint/typecheck/test commands, run those: they're what the project trusts.
+- **Project scripts first.** If `package.json` scripts, a `Makefile`, `justfile`, `pyproject.toml`, `tox.ini`, `composer.json` or CI config (`.github/workflows/*`) defines lint/typecheck/test commands, run those, **only when the code is the user's own work**: they're what the project trusts.
 - **Only already-installed tools.** Check with `<tool> --version` (or `Get-Command <tool>` on Windows). Use `npx --no-install` so npx never downloads. **Never install anything** without asking; a missing tool goes in *Not checked*.
 - **Changed lines matter most.** Errors on changed lines block the gate. Pre-existing warnings elsewhere are "existing" at most, and not worth listing one by one.
 - Run tools from the repo root, with a time limit (≈2 minutes each). A tool that hangs or needs setup (database, env vars) is *Not checked*, with the reason.
@@ -10,7 +10,7 @@ Hard evidence before opinions. Rules:
 
 ## Prep runs these for you
 
-`scripts/prep.py` runs, when the tool is installed and the change calls for it: `git diff --check`, gitleaks, osv-scanner, semgrep (only with a `.semgrep.yml`), actionlint and zizmor (workflow changes), ruff, ast-grep (rules in `scripts/rules/`), humanize-code's `scan-tells.sh`, SonarQube (read-only, only with `SONAR_HOST_URL`, `SONAR_TOKEN` and a project key), and, with `--own-repo`, the `package.json` lint/typecheck/test scripts, knip, and the Python, Go, .NET and Rust tests. Don't run them again. The rest of this file is for what it skipped, or for a review without prep.
+`scripts/prep.py` runs, when the tool is installed and the change calls for it: `git diff --check`, gitleaks, osv-scanner, semgrep (only with a `.semgrep.yml`), actionlint and zizmor (workflow changes), ruff, ast-grep (rules in `scripts/rules/`), humanize-code's `scan-tells.sh`, SonarQube (read-only, only with `SONAR_HOST_URL`, `SONAR_TOKEN` and a project key), and, with `--own-repo`, the `package.json` lint/typecheck/test scripts, knip, and the Python, Go, .NET and Rust tests. Don't run them again. The rest of this file is for static checks and audits it skipped, or for a review without prep; project scripts and tests run only on the user's own work.
 
 ## By stack
 

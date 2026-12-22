@@ -15,6 +15,7 @@ import re
 import signal
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 import urllib.parse
@@ -63,10 +64,10 @@ def safe_path(avoid=None):
     return [entry for entry in entries if os.path.isabs(entry) and not (avoid and inside(entry, avoid))]
 
 
-def which(name, avoid=None):
+def which(name, avoid=None, folders=None):
     """shutil.which that never looks in the current folder, which may be the reviewed repo."""
     extensions = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if os.name == "nt" else [""]
-    for folder in safe_path(avoid):
+    for folder in safe_path(avoid) if folders is None else folders:
         for extension in extensions:
             candidate = os.path.join(folder, name + extension.lower())
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
@@ -502,17 +503,29 @@ def find_helpers(own_root):
     return found
 
 
+def graphify_command(root):
+    if which("graphify", root):
+        return "graphify"
+    # pip's script folders, often off PATH; never `python -m`, which would import from the reviewed repo
+    folders = [sysconfig.get_path("scripts"), sysconfig.get_path("scripts", os.name + "_user")]
+    found = which("graphify", root, folders)
+    return '"%s"' % Path(found).as_posix() if found else None
+
+
 def find_graph(root, records):
     graph = {"graphify": None, "understand": None}
     if not root:
         return graph
-    if (root / ".ua" / "knowledge-graph.json").is_file():
-        graph["understand"] = ".ua/knowledge-graph.json"
+    for folder in (".ua", ".understand-anything"):
+        if (root / folder / "knowledge-graph.json").is_file():
+            graph["understand"] = folder + "/knowledge-graph.json"
+            break
     path = root / "graphify-out" / "graph.json"
-    if path.is_file() and which("graphify", root):
+    command = graphify_command(root) if path.is_file() else None
+    if command:
         built = path.stat().st_mtime
         changed = (root / item["path"] for item in records)
-        graph["graphify"] = {"cmd": "graphify", "path": "graphify-out/graph.json",
+        graph["graphify"] = {"cmd": command, "path": "graphify-out/graph.json",
                              "mtime": datetime.fromtimestamp(built, timezone.utc).isoformat(timespec="seconds"),
                              "stale": any(file.is_file() and file.stat().st_mtime > built for file in changed)}
     return graph

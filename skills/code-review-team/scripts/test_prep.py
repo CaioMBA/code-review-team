@@ -525,7 +525,8 @@ class PrepTest(unittest.TestCase):
         self.assertFalse(marker.exists())
         data = json.loads(Path(done.stdout.decode().strip()).read_text(encoding="utf-8"))
         self.assertEqual(self.tool(data, "gitleaks")["status"], "missing")
-        self.assertIsNone(data["graph"]["graphify"])
+        # a real graphify installed beside the interpreter may be found, never the planted one
+        self.assertNotIn(self.repo.name, str(data["graph"]["graphify"]))
 
     def test_scanners_run_without_own_repo(self):
         gitleaks = self.fake("gitleaks", "sys.exit(1)\n")
@@ -678,6 +679,23 @@ class PrepTest(unittest.TestCase):
         data = self.prep()
         self.assertFalse(marker.exists())
         self.assertIsNone(self.tool(data, "scan-tells"))
+
+    def test_graph_understand_anything_folder(self):
+        self.write(".understand-anything/knowledge-graph.json", "{}")
+        self.assertEqual(self.prep()["graph"]["understand"], ".understand-anything/knowledge-graph.json")
+
+    def test_graphify_next_to_interpreter_when_not_on_path(self):
+        import prep
+        self.write("graphify-out/graph.json", "{}")
+        name = "graphify.exe" if os.name == "nt" else "graphify"
+        script = self.bin / "Scripts dir" / name
+        script.parent.mkdir(parents=True)
+        script.write_text("")
+        script.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": ""}), \
+                mock.patch.object(prep.sysconfig, "get_path", return_value=str(script.parent)):
+            graph = prep.find_graph(self.repo.resolve(), [])["graphify"]
+        self.assertEqual(graph["cmd"].lower(), '"%s"' % script.as_posix().lower())
 
     def test_graph(self):
         self.fake("graphify")
