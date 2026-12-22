@@ -70,6 +70,18 @@ class CredentialsTest(unittest.TestCase):
             self.assertEqual(self.refresh(broken, login(1)), (login(1), True))
 
 
+class AllCasesTest(unittest.TestCase):
+    def test_all_runs_every_case_folder(self):
+        ran = []
+        with mock.patch.object(run, "run_case", lambda case, *_: ran.append(case)), \
+                mock.patch.object(run, "report", lambda *_: False), \
+                mock.patch.object(sys, "argv", ["run.py", "--all"]), mock.patch("sys.stdout"):
+            self.assertEqual(run.main(), 0)
+        folders = [p.name for p in HERE.iterdir() if (p / "case.yaml").is_file()]
+        self.assertEqual(sorted(ran), sorted(folders))
+        self.assertIn("supply-chain-dep-bump", ran)
+
+
 class InterruptTest(unittest.TestCase):
     def test_ctrl_c_cancels_queued_cases(self):
         started, release = [], threading.Event()

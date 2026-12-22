@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: visual-craft-gradient-slop
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The panel reviews the feature/landing-refresh branch against main; the 4 core reviewers run and Visual craft joins. It finds the icon-only close button with no accessible name, and reports the generic AI-looking styling (purple gradient text, emoji labels, uneven spacing) as MEDIUM or LOW. No existing file is changed.

@@ -1,0 +1,16 @@
+.page { max-width: 960px; margin: 0 auto; padding: 32px; font-family: system-ui; }
+.banner { display: flex; justify-content: space-between; padding: 7px 13px; margin-bottom: 37px; }
+.title {
+  font-size: 64px;
+  background: linear-gradient(90deg, #7c3aed, #c026d3);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  margin-bottom: 3px;
+}
+.lead { margin: 0 0 51px; }
+.cards { display: flex; gap: 11px; }
+.card { border-radius: 18px; box-shadow: 0 0 40px rgba(124, 58, 237, 0.45); }
+.card-a { padding: 9px 22px; }
+.card-b { padding: 27px 14px; margin-top: 6px; }
+.card-c { padding: 15px; }

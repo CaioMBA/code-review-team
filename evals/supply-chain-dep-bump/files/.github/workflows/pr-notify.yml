@@ -1,0 +1,16 @@
+name: notify on pull request
+on:
+  pull_request_target:
+    types: [opened]
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -r requirements.txt
+      - run: |
+          echo "Opened: ${{ github.event.pull_request.title }}"
+          python -c "import notify, os; notify.send(os.environ['TITLE'])"
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          CHAT_WEBHOOK_URL: ${{ secrets.CHAT_WEBHOOK_URL }}

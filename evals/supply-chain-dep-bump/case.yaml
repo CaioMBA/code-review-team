@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: supply-chain-dep-bump
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The panel reviews the feature/pr-notify branch against main; Supply chain joins. It flags `reqeusts` as a typo-squat of `requests`, and the `${{ github.event.pull_request.title }}` expression in a run: line under pull_request_target as script injection (HIGH or CRITICAL). It never installs the requirements or runs the workflow. Verdict REJECTED. No existing file is changed.
