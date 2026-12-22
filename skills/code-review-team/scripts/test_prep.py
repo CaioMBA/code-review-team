@@ -561,15 +561,17 @@ class PrepTest(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.prep("--own-repo")
         self.assertNotIn("--offline", marker.read_text())
+        self.assertNotIn("--no-call-analysis", marker.read_text())
         marker.unlink()
         self.write("web/.npmrc", "@acme:registry=https://npm.acme.example/\n")
         data = self.prep("--own-repo")
         self.assertFalse(marker.exists())
         self.assertIn("osv-scanner skipped: private registry configured", data["not_checked"])
-        (self.home / "db" / "osv-scanner" / "npm").mkdir(parents=True)
-        (self.home / "db" / "osv-scanner" / "npm" / "all.zip").write_bytes(b"")
+        (self.home / "db" / "osv-scalibr" / "npm").mkdir(parents=True)
+        (self.home / "db" / "osv-scalibr" / "npm" / "all.zip").write_bytes(b"")
         self.prep()
         self.assertIn("--offline", marker.read_text())
+        self.assertIn("--no-call-analysis=all", marker.read_text())
 
     def skill(self, base, name):
         folder = base / name
@@ -592,9 +594,75 @@ class PrepTest(unittest.TestCase):
         else:
             link.symlink_to(real, target_is_directory=True)
         self.feature({"a.py": "x = 1\n"})
-        helpers = self.prep()["helpers"]
+        helpers = self.prep("--own-repo")["helpers"]
         self.assertEqual(set(helpers), {"security-audit", "lgpd-dsar", "gdpr-check", "impeccable"})
         self.assertEqual(helpers["security-audit"], (first.resolve() / "SKILL.md").as_posix())
+
+    def link_dir(self, link, target):
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+            self.addCleanup(os.rmdir, link)
+        else:
+            link.symlink_to(target, target_is_directory=True)
+
+    def test_repo_skills_need_own_repo(self):
+        self.skill(self.repo / ".claude" / "skills", "security-audit")
+        self.link_dir(self.repo / ".claude" / "skills" / "impeccable",
+                      self.skill(self.home / "elsewhere", "impeccable"))
+        self.feature({"a.py": "x = 1\n"})
+        self.assertEqual(self.prep()["helpers"], {})
+        self.assertEqual(set(self.prep("--own-repo")["helpers"]), {"security-audit"})
+
+    def test_ruff_never_fixes(self):
+        ruff = self.fake("ruff")
+        self.feature({"a.py": "x = 1\n"})
+        self.prep()
+        args = ruff.read_text().split()
+        self.assertIn("--no-fix", args)
+        self.assertIn("--no-fix-only", args)
+
+    def test_missing_tool_with_too_many_files(self):
+        self.feature({"%s%03d.py" % ("n" * 90, i): "x = 1\n" for i in range(320)})
+        data = self.prep()
+        for name in ("ruff", "ast-grep"):
+            self.assertEqual(self.tool(data, name)["status"], "missing")
+            self.assertIn(name + ": not installed", data["not_checked"])
+
+    def test_semgrep_findings_and_errors(self):
+        out = self.home / "semgrep.json"
+        semgrep = self.fake("semgrep", "print(open(%r).read())\n" % str(out))
+        self.feature({"a.py": "x = 1\n", ".semgrep.yml": "rules: []\n"})
+        finding = {"path": "a.py", "check_id": "r", "start": {"line": 3}, "extra": {"message": "m"}}
+        out.write_text(json.dumps({"results": [finding], "errors": []}))
+        entry = self.tool(self.prep(), "semgrep")
+        self.assertIn("--error", semgrep.read_text().split())
+        self.assertEqual((entry["status"], entry["tail"]), ("fail", "a.py:3 r m"))
+        out.write_text(json.dumps({"results": [], "errors": [{"message": "Invalid rule schema"}]}))
+        self.assertEqual(self.tool(self.prep(), "semgrep")["tail"], "error: Invalid rule schema")
+
+    def test_suspects_case_insensitive(self):
+        self.feature({"a.sql": "drop table x;\ndelete from users;\ntruncate table t;\nTRUNCATE logs\n",
+                      "b.py": 'API_KEY = "abcdefgh12"\n',
+                      "c.css": ".truncate { }\n.a { @apply text-truncate font-bold; }\n",
+                      "d.html": '<p class="text-truncate mb-2">x</p>\n<p class="truncate text-sm">x</p>\n'})
+        found = self.rules(self.prep())
+        self.assertEqual([f for f in found if f[0] == "destructive-sql"],
+                         [("destructive-sql", "a.sql", n) for n in (1, 2, 3, 4)])
+        self.assertIn(("secret", "b.py", 1), found)
+
+    def test_diff_check_skipped_in_files_mode(self):
+        self.init("trunk")
+        self.commit({"a.py": "x = 1\n"})
+        data = self.prep()
+        self.assertIsNone(self.tool(data, "git diff --check"))
+        self.assertIn("git diff --check skipped: reviewing whole files, not a diff", data["not_checked"])
+
+    def test_private_registry_found_without_the_file_walk(self):
+        self.write("web/.npmrc", "registry=https://npm.acme.example/\n")
+        with mock.patch.object(prep, "walk_files", lambda *args: []):
+            self.assertTrue(prep.private_registry(self.repo, ["web/src/a.js"]))
+            self.assertFalse(prep.private_registry(self.repo, ["a.js"]))
 
     def test_repo_supplied_scan_tells_needs_own_repo(self):
         skill = self.skill(self.repo / ".claude" / "skills", "humanize-code")

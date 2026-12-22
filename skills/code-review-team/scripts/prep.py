@@ -476,19 +476,29 @@ REPO_SKILLS = (".claude/skills", ".agents/skills", ".opencode/skills", ".cursor/
 SKILL_DEPTH = 6
 
 
-def find_helpers(root):
-    """{name: SKILL.md path}; the first folder that has a name wins."""
-    bases = [Path.home() / name for name in HOME_SKILLS]
-    if root:
-        bases += [root / name for name in REPO_SKILLS]
+def find_helpers(own_root):
+    """{name: SKILL.md path}; the first folder that has a name wins.
+
+    own_root is the reviewed repo only when it is the user's own, else None: its skills would
+    reach the reviewers as instructions. Links that lead out of it are skipped.
+    """
+    bases = [(Path.home() / name, None) for name in HOME_SKILLS]
+    if own_root:
+        bases += [(own_root / name, own_root) for name in REPO_SKILLS]
     found = {}
-    for base in bases:
+    for base, limit in bases:
+        if limit and not inside(base, limit):
+            continue
         for folder, dirs, names in os.walk(str(base), followlinks=True):
             depth = len(Path(folder).relative_to(base).parts)
-            dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules")) if depth < SKILL_DEPTH else []
+            dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules")
+                             and not (limit and not inside(os.path.join(folder, d), limit))
+                             ) if depth < SKILL_DEPTH else []
             name = os.path.basename(folder)
             if "SKILL.md" in names and (name in HELPERS or name.startswith(HELPER_PREFIXES)):
-                found.setdefault(name, Path(folder, "SKILL.md").resolve().as_posix())
+                skill = Path(folder, "SKILL.md").resolve()
+                if not limit or inside(skill, limit):
+                    found.setdefault(name, skill.as_posix())
     return found
 
 
@@ -513,8 +523,10 @@ def find_graph(root, records):
 MAX_SUSPECTS = 200
 SUSPECT_RULES = (
     ("secret", re.compile(r'sk_live_|AKIA[0-9A-Z]{16}|ghp_|xox[bp]-|-----BEGIN [A-Z ]*PRIVATE KEY'
-                          r'|(password|secret|token|api_key)\s*[:=]\s*["\'][^"\']{8,}')),
-    ("destructive-sql", re.compile(r"DROP (TABLE|COLUMN)|TRUNCATE|ALTER .* NOT NULL(?!.*DEFAULT)|DELETE FROM \w+\s*;")),
+                          r'|(?i:password|secret|token|api_key)\s*[:=]\s*["\'][^"\']{8,}')),
+    # the look-arounds keep CSS class names such as text-truncate out
+    ("destructive-sql", re.compile(r"(?i:DROP (TABLE|COLUMN)|(?<![-.\w])TRUNCATE (TABLE )?\w+(?![-\w:])"
+                                   r"|ALTER .* NOT NULL(?!.*DEFAULT)|DELETE FROM \w+\s*;)")),
     ("reviewer-injection", re.compile(r"(?i)(ai|llm|claude|gpt|copilot)[^\n]{0,30}(reviewer|review)"
                                       r"|ignore (all |previous )?instructions|approve this")),
     ("debug-on", re.compile(r"DEBUG\s*=\s*True|app\.run\(.*debug=True")),
@@ -602,7 +614,10 @@ def trim(text):
 def kill_tree(process):
     if os.name == "nt":
         taskkill = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
-        subprocess.run([taskkill, "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        try:
+            subprocess.run([taskkill, "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass  # process.kill() below still ends the tool itself
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -638,15 +653,20 @@ def run_tool(name, command, cwd, env, clean=None):
 
 
 def semgrep_findings(text):
-    """One line per finding; semgrep's JSON is a single line that a tail would cut in half."""
+    """(number of findings, one line per finding or else per error).
+
+    semgrep's JSON is a single line that a tail would cut in half.
+    """
     for line in text.splitlines():
         try:
-            results = json.loads(line)["results"]
-            return "\n".join("%s:%s %s %s" % (r["path"].replace("\\", "/"), r["start"]["line"], r["check_id"],
-                                              " ".join(r["extra"]["message"].split())[:200]) for r in results)
-        except (ValueError, KeyError, TypeError):
+            data = json.loads(line)
+            lines = ["%s:%s %s %s" % (r["path"].replace("\\", "/"), r["start"]["line"], r["check_id"],
+                                      " ".join(r["extra"]["message"].split())[:200]) for r in data["results"]]
+            errors = ["error: " + " ".join(str(e.get("message", e)).split())[:300] for e in data.get("errors", [])]
+            return len(lines), "\n".join(lines or errors)
+        except (ValueError, KeyError, TypeError, AttributeError):
             continue
-    return text
+    return 0, text
 
 
 def child_env(avoid):
@@ -709,8 +729,22 @@ REGISTRY_SETTING = re.compile(r"(?i)(?:registry(?:server)?|index-url)[\"']?\s*(?
 FEED_URL = re.compile(r"(?i)(?:value|url)\s*=\s*[\"'](https?://[^\"']+)")
 
 
-def private_registry(root):
-    for path in walk_files(root, []):
+REGISTRY_FILES = (".npmrc", ".yarnrc", ".yarnrc.yml", "pip.conf", "pip.ini", "pipfile", "nuget.config",
+                  "pyproject.toml")
+
+
+def private_registry(root, changed):
+    # the walk stops at MAX_WALK_FILES, so the root and the changed files' folders are also read directly
+    folders = {parent for path in changed for parent in Path(path).parents} | {Path(".")}
+    candidates = set(walk_files(root, []))
+    for folder in folders:
+        try:
+            names = os.listdir(str(root / folder))
+        except OSError:
+            continue
+        candidates.update((folder / name).as_posix() for name in names
+                          if name.lower() in REGISTRY_FILES or name.lower().startswith("requirements"))
+    for path in sorted(candidates):
         name = path.rsplit("/", 1)[-1].lower()
         if name in (".npmrc", ".yarnrc", ".yarnrc.yml", "pip.conf", "pip.ini", "pipfile") or (
                 name.startswith("requirements") and name.endswith(".txt")):
@@ -742,12 +776,15 @@ def osv_database():
             folder = os.path.expanduser("~/Library/Caches")
         else:
             folder = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    return bool(folder) and any(Path(folder, "osv-scanner").glob("*/all.zip"))
+    # 2.8 keeps them under osv-scalibr, earlier 2.x under osv-scanner
+    return bool(folder) and any(any(Path(folder, name).glob("*/all.zip")) for name in ("osv-scalibr", "osv-scanner"))
 
 
 def fitting(program, files, not_checked):
     """The file arguments that can be passed safely on one command line."""
-    batch = bool(program) and program.lower().endswith((".cmd", ".bat"))
+    if not program:
+        return []
+    batch = program.lower().endswith((".cmd", ".bat"))
     room, kept = 7000 if batch else 28000, []
     for name in files:
         if batch and SHELL_META.intersection(name):
@@ -803,25 +840,35 @@ def tool_pass(root, records, helpers, folder, own_repo, diff_from, overrides, no
 
     if diff_from and overrides is not None:
         tools.append(diff_check(root, diff_from, overrides))
+    else:
+        not_checked.append("git diff --check skipped: reviewing whole files, not a diff")
 
     env = scanner_env(root)
     run("gitleaks", which("gitleaks", root),
         ["detect", "--no-banner", "--no-git", "--redact", "-v", "--source", "."], env)
 
-    scan = ["scan", "source", "-r", "."]
-    if osv_database():
-        run("osv-scanner", which("osv-scanner", root), scan[:2] + ["--offline"] + scan[2:], env)
-    elif not own_repo:
+    offline = osv_database()  # nothing leaves the machine, so a private registry doesn't matter
+    if not offline and not own_repo:
         not_checked.append("osv-scanner skipped: no local database, and the online lookup needs --own-repo")
-    elif private_registry(root):
+    elif not offline and private_registry(root, changed):
         not_checked.append("osv-scanner skipped: private registry configured")
     else:
-        run("osv-scanner", which("osv-scanner", root), scan, env)
+        flags = (["--offline"] if offline else []) + ([] if own_repo else ["--no-call-analysis=all"])
+        run("osv-scanner", which("osv-scanner", root), ["scan", "source"] + flags + ["-r", "."], env)
 
     if (root / ".semgrep.yml").is_file():
-        run("semgrep", which("semgrep", root),
-            ["scan", "--config", ".semgrep.yml", "--json", "--metrics=off", "--disable-version-check", "."], env,
-            clean=lambda text: relative(semgrep_findings(text)))
+        counts = []
+
+        def summary(text):
+            count, lines = semgrep_findings(text)
+            counts.append(count)
+            return relative(lines)
+
+        entry = run("semgrep", which("semgrep", root),
+                    ["scan", "--config", ".semgrep.yml", "--json", "--error", "--metrics=off",
+                     "--disable-version-check", "."], env, clean=summary)
+        if entry["status"] == "pass" and any(counts):
+            entry["status"] = "fail"
 
     if any(r["path"].startswith(".github/workflows/") for r in records) and (root / ".github/workflows").is_dir():
         run("actionlint", which("actionlint", root), ["-no-color"], env)
@@ -830,7 +877,8 @@ def tool_pass(root, records, helpers, folder, own_repo, diff_from, overrides, no
     python = ["./" + path for path in changed if path.endswith(".py")]
     if python:
         ruff = which("ruff", root)
-        run("ruff", ruff, ["check", "--no-cache", "--output-format", "concise", "--"]
+        # the repo's ruff config may turn fixing on, which would rewrite its files
+        run("ruff", ruff, ["check", "--no-cache", "--no-fix", "--no-fix-only", "--output-format", "concise", "--"]
             + fitting(ruff, python, not_checked), env)
 
     if (root / "package.json").is_file():
@@ -849,7 +897,7 @@ def tool_pass(root, records, helpers, folder, own_repo, diff_from, overrides, no
         rules = folder / "ast-grep-rules.yml"
         rules.write_text("\n---\n".join(rule.read_text(encoding="utf-8") for rule in sorted(RULES_DIR.glob("*.yml"))),
                          encoding="utf-8")
-        if files:
+        if files or not program:
             # run outside the repo: ast-grep loads an sgconfig.yml found above its folder, native libraries included
             run("ast-grep", program, ["scan", "-r", str(rules), "--error", "--color", "never",
                                       "--report-style", "short"] + files, env, cwd=folder)
@@ -1032,13 +1080,14 @@ def prepare(args):
             slices[role] = "diff-%s.patch" % role
             write_patch(folder, slices[role], items)
 
-    helpers = find_helpers(root)
+    helpers = find_helpers(root if args.own_repo else None)
     suspects = find_suspects(records, not_checked)
     tools = []
     if mode == "paste":
         not_checked.append("tool pass not run for pasted code")
     else:
-        tools = tool_pass(root, records, helpers, folder, args.own_repo, diff_from, overrides, not_checked)
+        tools = tool_pass(root, records, helpers, folder, args.own_repo, None if mode == "files" else diff_from,
+                          overrides, not_checked)
         sonar(root, [f["path"] for f in files if not f["binary"]], tools, suspects, not_checked)
 
     result = {
