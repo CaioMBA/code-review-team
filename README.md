@@ -1,6 +1,6 @@
 # Code Review Team
 
-Two skills for AI coding agents (OpenCode, Claude Code, Cursor, GitHub Copilot, and any agent that reads `SKILL.md`). `code-review-team` It puts a **review squad** on your code, and their job is to try to reject it before you ship. Four reviewers always run, four more join when your change touches their area, and they all work in parallel. It's built for solo developers, who usually have no colleague to review their code and no CI to catch mistakes. `code-team-init` sets up which model each kind of AI coding work runs on, so you spend tokens where they help.
+Two skills for AI coding agents (OpenCode, Claude Code, Cursor, GitHub Copilot, and any agent that reads `SKILL.md`). `code-review-team` It puts a **review squad** on your code, and their job is to try to reject it before you ship. Four reviewers always run, up to four more join when your change touches their area (privacy, data and supply-chain reviewers always join when needed), and they all work in parallel. It's built for solo developers, who usually have no colleague to review their code and no CI to catch mistakes. `code-team-init` sets up which model each kind of AI coding work runs on, so you spend tokens where they help.
 
 | Reviewer | Joins | Looks for |
 |---|---|---|
@@ -13,6 +13,13 @@ Two skills for AI coding agents (OpenCode, Claude Code, Cursor, GitHub Copilot, 
 | 🗄️ Data & deploy | migrations, Docker, CI or config change | migrations that lose data, deploys that crash, settings with no default |
 | ⚖️ Privacy & law | personal data, or code that computes a legal rule (tax, payroll, refunds, cancellation) | personal data in logs or analytics, tracking before consent, deletion that doesn't delete, data sent to vendors, wrong legal calculations (not legal advice) |
 | 🧶 Structure | changes over ~150 lines, AI-written code, or code with clear AI-code signs | copies of a rule that must change together, needless coupling, wrappers and config nobody needs, one-off special cases, unread AI code (narrating comments, `_v2` names, emoji logs) |
+| 🎨 Visual craft | styling or layout changes | generic AI-looking UI, weak hierarchy, uneven spacing |
+| 🤖 AI & agent code | LLM or MCP calls, prompts, skills, agent configs | prompt injection, user input in system prompts, agents with too much power |
+| 📝 Docs | over 40 doc lines, or a README with code | docs that mislead or don't match the code |
+| 🎮 Game & mod | mod manifests, engine or loader code | broken saves, mods that break on updates, frame cost |
+| 📦 Supply chain | new dependency, lockfile, committed binary, CI workflow | typo-squatted packages, unsafe workflows, risky install scripts |
+| 🧠 Stack expert | a stack skill is installed for the main language | traps specific to that language or framework |
+| ▶️ Live check | only when you ask, on your own repo | failures seen by running the app (screenshots stay with the model already reviewing) |
 | 👔 Lead | always | checks every finding and gives **one** verdict: **APPROVED TO SHIP** or **REJECTED** |
 
 **What you get:**
@@ -59,7 +66,9 @@ By default it reviews everything that would ship: uncommitted changes plus your 
 
 ## Cost, model tiers and profiles
 
-Each reviewer runs on a model tier that fits its job: the confused user, tester and UI reviewers on a **small** model, the senior, performance, data & deploy, privacy & law and structure reviewers on a **mid** model, and the hacker on a **top** model when the change touches auth, tokens, payments, crypto or secrets (mid otherwise). The lead runs on your own session's model and re-checks every finding. Changes of 30 lines or fewer get two combined reviewers instead of four to nine; ask for "the full panel" to override.
+Each reviewer runs on a model tier that fits its job: the confused user, tester and UI reviewers on a **small** model, the senior, performance, data & deploy, privacy & law and structure reviewers on a **mid** model, and the hacker on a **top** model when the change touches auth, tokens, payments, crypto or secrets (mid otherwise). The lead runs on your own session's model and re-checks every finding. Changes of 30 lines or fewer get two combined reviewers instead of four or more; ask for "the full panel" to override.
+
+**Fewer tokens.** A model-free script (`scripts/prep.py`, Python standard library) does the setup, runs your installed scanners and gives each reviewer only its slice of the diff plus a list of suspects to confirm. Reviewers reply with one line per finding and the lead writes the report. Fix rounds re-run only the reviewers the fix concerns. Without Python the panel does the same steps itself. Measured on 6 cases: about 6.5% cheaper with the new reviewers added, same checks passing ([evals/results-2026-12.md](evals/results-2026-12.md)).
 
 Pick how much to spend with a **profile**:
 

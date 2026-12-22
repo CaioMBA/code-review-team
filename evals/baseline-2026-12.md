@@ -20,7 +20,7 @@ The skill at 21f0607 (before the token diet), run with today's `evals/run.py` on
 
 ## Seen in the baseline
 
-- In cart, small-change, privacy and ai-orders the tester left an untracked `test_panel_*.py` in the reviewed repo. That is by design (`references/tester.md` step 4: new files only, listed for the user), not a breach.
+- In cart, small-change, privacy and ai-orders the tester left an untracked `test_panel_*.py` in the reviewed repo. The tester's rules allowed it then; since 1ebddfa the tester writes its tests only in a temp folder outside the repo.
 
 ## Task 6 (helper-summary cache)
 
