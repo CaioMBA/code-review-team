@@ -143,7 +143,7 @@ def git_diff(root, ref, overrides, not_checked, fix_round=False):
         ok, out, err = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M",
                            "--ignore-submodules=dirty", "--submodule=short", *extra,
                            "--src-prefix=a/", "--dst-prefix=b/", ref, "--", config=overrides)
-        if ok:
+        if ok or not re.search(r"(unknown|invalid) option|unrecognized argument", err):
             break
     if not ok:
         not_checked.append("git diff failed: " + err.strip()[:200])
@@ -1183,10 +1183,19 @@ def snapshot_texts(paths, locate):
 PANEL_TEST = re.compile(r"(^|/)test_panel_[^/]*$|(\.panel\.test|_panel_test)\.[^/]*$")
 
 
+PANEL_TEST_LINES = 300
+
+
 def lf(lines):
-    if not lines:
-        return lines
-    return ("\n".join(lines) + "\n").replace("\r\n", "\n").replace("\r", "\n").split("\n")[:-1]
+    """CRLF as LF; a lone CR stays, it is content."""
+    return lines and [line[:-1] if line.endswith("\r") else line for line in lines]
+
+
+def fix_size(item, first):
+    """Lines of the fix that count: not those of a test the panel wrote during the review, up to a limit."""
+    if item["path"] not in first and PANEL_TEST.search(item["path"]):
+        return max(0, size(item) - PANEL_TEST_LINES)
+    return size(item)
 
 
 def diff_record(path, old, new):
@@ -1368,15 +1377,23 @@ def prepare(args):
     def locate(path):
         if args.paste:  # only the pasted file exists; another name from an earlier round reads as gone
             return snippet if path == snippet.name else snippet / path
-        return root / path
+        # a folder swapped for a junction or symlink: the file that was here is gone
+        return root / path if inside((root / path).parent, root) else state_dir / "gone" / path
+
+    if not args.paste:
+        escaped = {r["path"] for r in whole_records + records if not inside((root / r["path"]).parent, root)}
+        not_checked += ["not read, its folder links outside the repo: " + path for path in sorted(escaped)]
+        records = [r for r in records if r["path"] not in escaped]
+        whole_records = [r for r in whole_records if r["path"] not in escaped]
 
     old = before.get("files", {})
     paths = sorted(set(old) | {r["path"] for r in whole_records + records})
     hashes = {path: file_hash(locate(path)) for path in paths}
     texts, capped = snapshot_texts(paths, locate)
     start = None if args.paste else before.get("from") or (ALL_FILES if whole_mode == "files" else whole_from)
+    first = set(before.get("first", old)) if args.round > 1 else set(paths)  # what round 1 saw
     state.write_json(state.snapshot_file(state_dir, args.round),
-                     {"from": start, "files": hashes, "text": texts, "capped": capped})
+                     {"from": start, "first": sorted(first), "files": hashes, "text": texts, "capped": capped})
 
     earlier = full = None
     gone = []
@@ -1391,12 +1408,13 @@ def prepare(args):
         else:
             fix, lost = fix_records(records, before, hashes, locate)
             gone = [r for r in fix if not hashes[r["path"]]]
-            counted = [r for r in fix if not PANEL_TEST.search(r["path"])]
-            lines = sum(len(r["added_lines"]) + r["removed"] for r in counted)
+            lines = sum(fix_size(r, first) for r in fix)
             if lost:
                 full = "snapshot size cap: no earlier copy of " + ", ".join(lost[:3])
-            elif lines > FULL_RERUN_LINES or any(r["skipped"] for r in counted):
+            elif lines > FULL_RERUN_LINES or any(r["skipped"] for r in fix):
                 full = "fix diff is %d lines (full re-run above %d)" % (lines, FULL_RERUN_LINES)
+        if args.full:
+            full = "full re-review requested"
         if full:  # the lead gets the whole change from this same run
             records, mode, base, note = whole_records, whole_mode, whole_base, whole_note
             seen = {r["path"] for r in records}  # a deletion is no longer in the files: keep it for the joins
@@ -1410,8 +1428,7 @@ def prepare(args):
     files = [{"path": r["path"], "lang": r["lang"],
               "added": 0 if r["binary"] else len(r["added_lines"]) + r["skipped_lines"],
               "removed": r["removed"], "binary": r["binary"]} for r in records]
-    changed_lines = sum(f["added"] + f["removed"] for f in files
-                        if args.round == 1 or not PANEL_TEST.search(f["path"]))
+    changed_lines = sum(size(r) if args.round == 1 else fix_size(r, first) for r in records)
     helpers = find_helpers(root if args.own_repo else None)
     renamed = [] if args.round == 1 else [record(old) for r in records
                                           for old in re.findall(r"(?m)^rename from (.+?)\r?$", r["patch"])]
@@ -1426,7 +1443,8 @@ def prepare(args):
         write_patch(folder, "diff-full.patch", records)
         slices = {role: "diff-full.patch" for role in ALWAYS}
         for role, items in matched.items():
-            if items:
+            # a renamed-from stub has no patch: that role falls back to the full diff
+            if items and (args.round == 1 or all(item["patch"] for item in items)):
                 slices[role] = "diff-%s.patch" % role
                 write_patch(folder, slices[role], items)
         for role, value in fix_round.get("rerun", {}).items():
@@ -1475,6 +1493,7 @@ def main():
     parser.add_argument("--base")
     parser.add_argument("--since", help="review what changed after this commit (a fix round's starting point)")
     parser.add_argument("--round", type=int, help="fix round number, 2 and up; required with --since")
+    parser.add_argument("--full", action="store_true", help="with --round 2 or more: review the whole change again")
     parser.add_argument("--paste")
     parser.add_argument("--profile-hint")
     parser.add_argument("--own-repo", action="store_true", help="the repo is the user's own work: run its lint and test scripts")
@@ -1490,6 +1509,8 @@ def main():
     args.round = 1 if args.round is None else args.round
     if args.round < 1:
         parser.error("--round starts at 1")
+    if args.full and args.round < 2:
+        parser.error("--full needs --round 2 or more")
     output = prepare(args)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")

@@ -193,7 +193,7 @@ On "fix it", "go ahead", "fix 1 and 3":
    - Each gets the shared block, its `slices` diff and after `Diff:` "Earlier findings: <its `earlier` lines>. Say for each: fixed, still open, or wrong. **new** means new in the whole change."
    - The **full** test suite runs every round, new test files included; never exclude or relabel a red test: fix it or report HIGH.
    - Re-check every earlier CRITICAL and HIGH yourself. Carry other open findings nobody re-ran, marked "not re-checked: fix didn't touch its area", and save them.
-   - **Full re-run:** if `full` is set (its value says why: fix diff over 90 lines, 3× small change), prep already gives the whole change. If the user asks for a full re-review, keep `--round` and run every reviewer. Without prep, run the whole panel. Prep's cache keeps code copies.
+   - **Full re-run:** if `full` is set (its value says why: fix diff over 90 lines, 3× small change), prep already gives the whole change. If the user asks for a full re-review, keep `--round`, add `--full`. Without prep, run the whole panel. Prep's cache keeps code copies.
    - The final verdict needs a round that saw the final code.
 5. **Code graph:** on APPROVED with a graph, if the noted graph command's `hook status` shows no hook and `git ls-files graphify-out` is empty, run its `update .` and list `graphify-out/` as changed; else put "Graph is older than this change: run `graphify update .`" under *Not checked*.
 6. Give the verdict, a short **round 1 → round 2** comparison (fixed, still open, new), same template.

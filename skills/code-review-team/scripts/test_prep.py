@@ -373,6 +373,81 @@ class PrepTest(unittest.TestCase):
         self.git("mv", "config.py", "values.py")
         data = self.prep("--round", "2")
         self.assertIn("config.py", data["rerun"]["data_deploy"]["why"])
+        self.write("b.py", "y = 1\n" * 100)
+        data = self.prep("--round", "2")
+        self.assertTrue(data["full"])
+        self.assertEqual(data["slices"]["data_deploy"], "diff-full.patch")
+        self.assertIn("rename from config.py", self.slice(data, "data_deploy"))
+
+    def test_requested_full_re_review(self):
+        first = self.plain({"a.py": "x = 1\n", "users.py": "email = None\n"})
+        state.save_findings(first["state_dir"], 1, "senior", [])
+        self.write("a.py", "x = 2\n")
+        data = self.prep("--round", "2", "--full")
+        self.assertEqual(data["full"], "full re-review requested")
+        self.assertEqual(self.paths(data), ["a.py", "users.py"])
+        self.assertTrue(data["joins"]["privacy_law"]["join"])
+        self.assertTrue(data["rerun"]["privacy_law"]["rerun"])
+        self.assertEqual(data["slices"]["hacker"], "diff-full.patch")
+        self.assertIn("email", self.slice(data, "privacy_law"))
+        for extra in ([], ["--round", "1"]):
+            done = subprocess.run([sys.executable, str(PREP), "--repo", str(self.repo), "--full"] + extra,
+                                  env=self.env, capture_output=True)
+            self.assertEqual(done.returncode, 2)
+
+    def link_folder(self, link, target):
+        if os.name == "nt":
+            done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True)
+            if done.returncode == 0:
+                self.addCleanup(os.rmdir, str(link))  # before the temp folder is walked
+                return
+        try:
+            os.symlink(str(target), str(link), target_is_directory=True)
+        except OSError:
+            self.skipTest("can't make a junction or a symlink")
+        self.addCleanup(os.remove, str(link))
+
+    def test_a_folder_swapped_for_a_link_is_not_read(self):
+        outside = self.repo.parent / "outside"
+        outside.mkdir()
+        (outside / "x.py").write_text("key = 'OUTSIDE'\n")
+        (outside / "new.py").write_text("key = 'OUTSIDE'\n")
+        first = self.plain({"a.py": "x = 1\n", "sub/x.py": "y = 1\n"})
+        state.save_findings(first["state_dir"], 1, "senior", [])
+        shutil.rmtree(str(self.repo / "sub"))
+        self.link_folder(self.repo / "sub", outside)
+        for extra in ([], ["--full"]):
+            data = self.prep("--round", "2", *extra)
+            self.assertIn("sub/x.py", self.paths(data))
+            self.assertNotIn("sub/new.py", self.paths(data))
+            self.assertIn("-y = 1", self.slice(data, "hacker"))
+            for path in list(self.out.parent.glob("*")) + [state.snapshot_file(data["state_dir"], 2)]:
+                self.assertNotIn("OUTSIDE", path.read_text(encoding="utf-8"), path.name)
+
+    def test_a_lone_cr_is_a_change(self):
+        first = self.plain({"a.sh": "# note\nrm -rf x\n"})
+        state.save_findings(first["state_dir"], 1, "senior", [])
+        self.write("a.sh", "# note\rrm -rf x\n")
+        self.assertEqual(self.paths(self.prep("--round", "2")), ["a.sh"])
+
+    def test_only_new_panel_files_are_left_out_of_the_fix_size(self):
+        first = self.plain({"a.py": "x = 1\n", "test_panel_mine.py": "y = 1\n"})
+        state.save_findings(first["state_dir"], 1, "senior", [])
+        self.write("test_panel_mine.py", "y = 2\n" * 100)
+        self.assertIn("101 lines", self.prep("--round", "2")["full"])
+        state.save_findings(first["state_dir"], 2, "senior", [])
+        self.write("test_panel_new.py", "z = 1\n" * 350)
+        data = self.prep("--round", "3")
+        self.assertIsNone(data["full"])
+        self.assertEqual(data["scope"]["changed_lines"], 50)
+        self.write("test_panel_new.py", "z = 1\n" * 400)
+        self.assertIn("100 lines", self.prep("--round", "3")["full"])
+
+    def test_ignore_cr_flag_is_dropped_only_for_an_old_git(self):
+        for error, calls in (("error: invalid option: --ignore-cr-at-eol", 2), ("fatal: bad object", 1)):
+            with mock.patch.object(prep, "git", return_value=(False, "", error)) as git:
+                prep.git_diff(self.repo, "HEAD", [], [], True)
+            self.assertEqual(git.call_count, calls, error)
 
     def test_since_needs_a_fix_round(self):
         self.feature({"a.py": "x = 1\n"})
