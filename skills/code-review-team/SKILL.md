@@ -64,6 +64,8 @@ With prep, add only missing checks the change needs ([references/tools.md](refer
 
 **Without prep:** read [references/tools.md](references/tools.md) and run the project's scripts (lint, typecheck, test; user's own code only, as above), **already installed** stack tools, then any secret scan and dependency audit. **Never install anything** without asking. Record each command and a one-line result; a missing tool goes in *Not checked*. Keep raw output and the full diff for the reviewers.
 
+**Opt-in passes** (read [references/opt-in.md](references/opt-in.md) first): CodeRabbit, only when the user names it and the repo is their own (sends the diff to its cloud); bot comments, on a GitHub PR the user names; SonarQube MCP, if connected, read tools for changed files.
+
 ## Step 2: The panel
 
 **Change nothing in this step.** Only the tester runs the test suite; other reviewers may run small targeted checks (one bad input, one query count). Only the tester may create files, and only *new* test files. No existing file is modified.

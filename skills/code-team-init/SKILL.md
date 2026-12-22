@@ -7,7 +7,7 @@ description: Sets up which AI model each kind of coding work runs on, a small mo
 
 Most AI coding tokens go to work a small model does just as well: finding files, reading code, writing titles. This skill points that work at a small model, keeps planning and hard reviews on strong ones, and creates the `review-*` agents the `code-review-team` panel looks for. The review works without this skill; init only makes it cheaper or stronger.
 
-**Never touch** API keys, providers, permissions or MCP servers. Never read auth or credential files, and never connect to a running tool's server or port to learn models: use only the list commands in the reference files, and ask the user when they fail. Change only model and agent settings, agent files, and one marked block in a rules file. **Never write** before showing the change and getting a yes.
+**Never touch** API keys, providers, permissions or MCP servers (one exception: the SonarQube server below, when the user says yes). Never read auth or credential files, and never connect to a running tool's server or port to learn models: use only the list commands in the reference files, and ask the user when they fail. Change only model and agent settings, agent files, and one marked block in a rules file. **Never write** before showing the change and getting a yes.
 
 Per-tool paths, file formats, examples and gotchas: [references/opencode.md](references/opencode.md), [references/claude-code.md](references/claude-code.md), [references/cursor.md](references/cursor.md), [references/copilot.md](references/copilot.md). Read the file for each tool you configure before proposing anything for it.
 
@@ -73,6 +73,8 @@ Fill this table through the profile and the Step 2 models, and show it:
 - Cursor agents go in `~/.cursor/agents`, never `~/.claude/agents` (Claude Code would load them too).
 - `search` agents are read-only where the tool supports it. `review-*` agents get full tools (the tester writes test files) and this body: "You are a reviewer on a code review panel. Follow the prompt you are given exactly."
 - The main coding model is shown but never changed unless the user asks.
+
+**SonarQube MCP (optional).** Offer to add the official server, read-only, as [references/sonarqube.md](references/sonarqube.md) says. Its change is shown, approved and backed up like the others (Steps 5-7).
 
 **If installed** (optional; look in the same skill and agent folders as Step 1, skip silently when missing):
 - **`cavecrew` agents** (an agent file named `cavecrew-investigator` exists, from the caveman plugin): route searches there instead of creating `search`, and set its model to the small tier only where the tool allows a model per agent. Its answers are compressed `path:line` lists, so each search costs the main session less.

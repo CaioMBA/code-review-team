@@ -77,6 +77,12 @@ The panel starts reviewers through agents named `review-small`, `review-mid`, `r
 
 Tiers are recommended, not required. If your company only gives you some models, the panel still runs: a reviewer whose model is refused or unavailable is restarted once on the next tier down, else on your default model, and the report says which reviewers ran below their tier. To skip tiers entirely, say "use my default model" (or put that in your `AGENTS.md`/`CLAUDE.md`).
 
+## Opt-in passes
+
+- **CodeRabbit**: say "with CodeRabbit" on your own repo. It sends the diff to CodeRabbit's cloud; needs their CLI, already logged in. The panel never installs, autofixes or posts.
+- **PR bot comments**: name a GitHub PR and the panel reads pr-agent, CodeRabbit, SonarCloud and other bot comments with `gh` (read-only) and checks each claim.
+- **SonarQube**: `code-team-init` can add Sonar's official MCP server in read-only mode; without it, prep reads the REST API when `SONAR_HOST_URL`, `SONAR_TOKEN` and a project key are set.
+
 ## Set up models (init)
 
 Ask your agent to "set up my models" (or "save tokens", "init code team"). `code-team-init`:
