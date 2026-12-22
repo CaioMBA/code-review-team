@@ -149,7 +149,7 @@ class PrepTest(unittest.TestCase):
     def test_since(self):
         self.feature({"a.py": "x = 1\n"})
         self.commit({"b.py": "y = 1\n"})
-        data = self.prep("--since", "HEAD~1")
+        data = self.prep("--since", "HEAD~1", "--round", "2")
         self.assertEqual(data["scope"]["mode"], "since")
         self.assertEqual(self.paths(data), ["b.py"])
 
@@ -215,6 +215,34 @@ class PrepTest(unittest.TestCase):
         ref = self.round_one({"a.py": "x = 1\n"}, findings={"ui": []})
         self.prep()
         self.assertIn("no saved findings", self.round_two(ref)["full"])
+
+    def test_fix_round_still_checks_the_whole_change(self):
+        ref = self.round_one({"a.py": 'password = "hunter2hunter2"  \n', "b.py": "x = 1\n"}, findings={})
+        self.write("b.py", "x = 2\n")
+        data = self.round_two(ref)
+        self.assertEqual(self.paths(data), ["b.py"])
+        self.assertIn(("secret", "a.py"), [(s["rule"], s["file"]) for s in data["suspects"]])
+        check = next(t for t in data["tools"] if t["name"] == "git diff --check")
+        self.assertEqual(check["status"], "fail")
+        self.assertIn("a.py", check["tail"])
+
+    def test_fix_round_keeps_round_one_start_after_a_commit_on_main(self):
+        self.init()
+        self.commit({"README.md": "hi\n"})
+        self.write("a.py", 'password = "hunter2hunter2"\n')
+        state.save_findings(self.prep()["state_dir"], 1, "senior", [])
+        self.commit({})
+        ref = self.git("rev-parse", "HEAD").decode().strip()
+        self.write("b.py", "x = 2\n")
+        for data in (self.round_two(ref), self.prep("--round", "2")):
+            self.assertIn("a.py", [s["file"] for s in data["suspects"]])
+
+    def test_since_needs_a_fix_round(self):
+        self.feature({"a.py": "x = 1\n"})
+        for extra in ([], ["--round", "1"]):
+            done = subprocess.run([sys.executable, str(PREP), "--repo", str(self.repo), "--since", "HEAD"] + extra,
+                                  env=self.env, capture_output=True)
+            self.assertEqual(done.returncode, 2)
 
     def test_state_outside_repo(self):
         self.feature({"a.py": "x = 1\n"})

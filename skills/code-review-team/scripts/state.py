@@ -2,8 +2,8 @@
 """Findings memory between review rounds, in prep's cache folder, never in the reviewed repo.
 
 state.py save <prep.json> <findings file>: one "role | SEV | new|existing | path:line | problem |
-case | fix" line per finding. Replaces that round's findings, and prints each existing finding
-seen on an earlier run.
+case | fix" line per finding. Replaces that round's findings, prints each existing finding seen
+on an earlier run, and deletes the findings file.
 """
 import hashlib
 import json
@@ -16,8 +16,17 @@ sys.dont_write_bytecode = True  # the skill may sit inside the reviewed repo
 import prep  # noqa: E402
 
 ROLES = prep.ALWAYS + ("ui", "performance", "data_deploy", "privacy_law", "structure")
-# the rest of the field goes too: several of prep's patterns only match the start of a secret
-SECRET = re.compile("(?:%s)[^|]*" % dict(prep.SUSPECT_RULES)["secret"].pattern.replace("(?i:", "(?:"), re.I)
+# wider than prep's suspect pattern, which only has to point a reviewer at a line
+SECRETS = (
+    dict(prep.SUSPECT_RULES)["secret"].pattern,
+    r"(?<![A-Za-z0-9])(?:sk-[\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w{8,}|AIza[\w-]{10,}|xox[abpr]-|glpat-[\w-]{8,})",
+    r"(?:AKIA|ASIA)[0-9A-Z]{16}",
+    r"://[^\s/|:@]*:[^\s/|@]+@",
+    r"""(?i:(?:password|passwd|secret|token|api[_-]?key)["']?\s*[:=]\s*"""
+    r"""(?:"[^"|]{6,}|'[^'|]{6,}|`[^`|]{6,}|[^\s"'`|]{6,}))""",
+)
+# the rest of the field goes too: several patterns only match the start of a secret
+SECRET = re.compile("(?:%s)[^|]*" % "|".join(SECRETS))
 
 
 def round_file(cache_dir, round_):
@@ -107,6 +116,7 @@ def save(prep_json, findings):
             known[key] = time.strftime("%Y-%m-%d")
             printed.add(key)  # two reviewers on one new-to-memory finding: not "seen before"
     write_json(known_file, known)
+    Path(findings).unlink()  # it holds the lines unmasked
 
 
 def main():

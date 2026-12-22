@@ -41,6 +41,12 @@ class StateTest(unittest.TestCase):
         lines = ["CRITICAL | new | c.py:1 | key %s in code | c | f" % secret for secret in secrets[:3]]
         lines.append('HIGH | new | c.py:2 | password = "%s" | c | f' % secrets[3])
         lines.append("HIGH | new | c.py:3 | -----BEGIN RSA PRIVATE KEY----- %s | c | f" % secrets[4])
+        more = [("key %s", "sk-proj-" + "Ab1_" * 8), ("key %s", "ghs_" + "b2" * 18),
+                ("key %s", "github_pat_" + "c3" * 20), ("key %s", "AIza" + "d4" * 17),
+                ("url postgres://app:%s@db/x", "s3cretpass"), ("password=%s set", "hunter3hunter3"),
+                ("password: `%s` set", "tr0ub4dor&3")]
+        lines += ["HIGH | new | c.py:4 | %s | c | f" % (text % secret) for text, secret in more]
+        secrets += [secret for _, secret in more]
         state.save_findings(self.dir, 1, "hacker", lines)
         stored = state.round_file(self.dir, 1).read_text(encoding="utf-8")
         for secret in secrets:
@@ -64,6 +70,10 @@ class StateTest(unittest.TestCase):
         self.assertIn("a.py:5 | divides by zero | still present (first seen ", done.stdout)
         self.assertEqual(done.stdout.count("still present"), 1)
         self.assertEqual(len(state.load_findings(self.dir, 1)["senior"]), 2)  # nothing is suppressed
+
+    def test_saved_findings_file_is_deleted(self):
+        self.assertEqual(self.save("ui | LOW | new | a.py:1 | p | c | f\n").returncode, 0)
+        self.assertFalse((self.root / "findings.txt").exists())
 
     def test_no_findings_still_writes_the_round(self):
         self.assertEqual(self.save("").returncode, 0)

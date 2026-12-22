@@ -245,8 +245,11 @@ def walk_files(root, not_checked):
 
 # ---------- scope ----------
 
-def git_scope(root, base_arg, since_arg, overrides, not_checked):
-    """Return (base, head, mode, note, records, commit the diff starts from)."""
+def git_scope(root, base_arg, since_arg, overrides, not_checked, start=None):
+    """Return (base, head, mode, note, records, commit the diff starts from).
+
+    start is the commit round 1 diffed from: a commit made since then must not shrink the change.
+    """
     head = commit_of(root, "HEAD")
     notes, records, base, mode, diff_from = [], [], None, "uncommitted", None
     _, untracked, _ = git(root, "ls-files", "--others", "--exclude-standard", "-z")
@@ -264,6 +267,9 @@ def git_scope(root, base_arg, since_arg, overrides, not_checked):
                 base, mode = since_arg, "since"
             else:
                 notes.append("--since %s not found; ignored" % since_arg)
+        elif commit_of(root, start):
+            diff_from = commit_of(root, start)
+            base, mode = diff_from[:12], "branch" if diff_from != head else "uncommitted"
         if not diff_from:
             if base_arg and not commit_of(root, base_arg):
                 notes.append("--base %s not found; ignored" % base_arg)
@@ -1049,11 +1055,14 @@ def find_profile(root, hint):
     return {"name": "balanced", "source": "default"}
 
 
-def run_folder(target, name):
+def cache_parent(target, name):
     cache = Path(os.environ.get("CRT_CACHE_DIR") or os.path.expanduser(CACHE_ROOT)).resolve()
     digest = hashlib.sha1(str(target).encode("utf-8", "surrogateescape")).hexdigest()[:8]
+    return cache / ("%s-%s" % (name or "root", digest))
+
+
+def run_folder(parent):
     stamp = "run-" + time.strftime("%Y%m%d-%H%M%S")
-    parent = cache / ("%s-%s" % (name or "root", digest))
     parent.mkdir(parents=True, exist_ok=True)
     number = 1
     while True:
@@ -1078,12 +1087,21 @@ def prepare(args):
     root = Path(args.repo).resolve() if args.repo else None
     base = head = diff_from = overrides = None
     note = ""
+    whole = state_dir = None  # whole: (records, mode, diff_from) of the whole change, when records is only the fix
+    before = {}
+
+    def state_folder(target, name, branch):
+        key = hashlib.sha1(branch.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+        folder = cache_parent(target, name) / ("branch-" + key)
+        state.forget_from(folder, args.round)
+        return folder, state.read_json(state.snapshot_file(folder, args.round - 1)) or {}
 
     if args.paste:
         snippet = Path(args.paste).resolve()
         records = [new_file_record(str(snippet), snippet.name, not_checked)]
         mode = "paste"
         target, name = (root, root.name) if root else (snippet, snippet.stem)
+        state_dir = state_folder(target, name, "")[0]
     else:
         top = next((p for p in [root] + list(root.parents)
                     if (p / ".git" / "HEAD").is_file() or (p / ".git").is_file()), None)
@@ -1101,9 +1119,15 @@ def prepare(args):
             else:
                 problem = "git can't read this repository"
                 not_checked.append("git unavailable: " + err.strip()[:200])
+        state_dir, before = state_folder(root, root.name,
+                                         git(root, "symbolic-ref", "--quiet", "--short", "HEAD")[1].strip())
         if overrides is not None:
-            base, head, mode, note, records, diff_from = git_scope(root, args.base, args.since, overrides,
-                                                                   not_checked)
+            base, head, mode, note, records, diff_from = git_scope(root, args.base, None, overrides, not_checked,
+                                                                   before.get("from"))
+            if args.since:
+                whole = records, mode, diff_from
+                base, head, mode, note, records, diff_from = git_scope(root, args.base, args.since, overrides,
+                                                                       not_checked)
         else:
             mode, note = "files", problem + "; reviewing all files"
             if ok:  # listing runs no filters, and keeps ignored files (secrets) out
@@ -1116,26 +1140,26 @@ def prepare(args):
         note = "; ".join(part for part in (note, ignored_worktree) if part)
         target, name = root, root.name
 
-    branch = "" if args.paste else git(root, "symbolic-ref", "--quiet", "--short", "HEAD")[1].strip()
-    folder = run_folder(target, name)
-    state_dir = folder.parent / ("branch-" + hashlib.sha1(branch.encode("utf-8", "surrogateescape")).hexdigest()[:8])
-    state.forget_from(state_dir, args.round)
+    whole_records, whole_mode, whole_from = whole or (records, mode, diff_from)
     if not args.paste:  # hashes, so a fix round can tell which files changed since the round before
-        before = state.read_json(state.snapshot_file(state_dir, args.round - 1)) or {}
-        hashes = {path: file_hash(root / path) for path in set(before) | {r["path"] for r in records}}
-        state.write_json(state.snapshot_file(state_dir, args.round), hashes)
+        old = before.get("files", {})
+        hashes = {path: file_hash(root / path) for path in set(old) | {r["path"] for r in whole_records + records}}
+        start = before.get("from") or (None if whole_mode == "files" else whole_from)
+        state.write_json(state.snapshot_file(state_dir, args.round), {"from": start, "files": hashes})
         if mode == "since":  # git can't tell for files that were untracked or uncommitted at that round
-            records = [r for r in records if r["path"] not in before or before[r["path"]] != hashes[r["path"]]]
+            records = [r for r in records if r["path"] not in old or old[r["path"]] != hashes[r["path"]]]
 
     records.sort(key=lambda item: item["path"])
+    whole_records = sorted(whole_records, key=lambda item: item["path"]) if whole else records
     files = [{"path": r["path"], "lang": r["lang"],
               "added": 0 if r["binary"] else len(r["added_lines"]) + r["skipped_lines"],
               "removed": r["removed"], "binary": r["binary"]} for r in records]
     changed_lines = sum(f["added"] + f["removed"] for f in files)
     joins, matched = join_reviewers([r for r in records if not r["binary"]], changed_lines)
 
+    folder = run_folder(cache_parent(target, name))
     fix_round = {}
-    if args.since and args.round > 1:
+    if args.since:
         earlier = state.load_findings(state_dir, args.round - 1)
         full = None
         if mode != "since":
@@ -1157,14 +1181,14 @@ def prepare(args):
                 write_patch(folder, slices[role], items)
 
     helpers = find_helpers(root if args.own_repo else None)
-    suspects = find_suspects(records, not_checked)
+    suspects = find_suspects(whole_records, not_checked)
     tools = []
     if mode == "paste":
         not_checked.append("tool pass not run for pasted code")
     else:
-        tools = tool_pass(root, records, helpers, folder, args.own_repo, None if mode == "files" else diff_from,
-                          overrides, not_checked)
-        sonar(root, [f["path"] for f in files if not f["binary"]], tools, suspects, not_checked)
+        tools = tool_pass(root, whole_records, helpers, folder, args.own_repo,
+                          None if whole_mode == "files" else whole_from, overrides, not_checked)
+        sonar(root, [r["path"] for r in whole_records if not r["binary"]], tools, suspects, not_checked)
 
     result = {
         "scope": {"base": base, "head": head, "mode": mode, "note": note, "files": files,
@@ -1177,7 +1201,7 @@ def prepare(args):
         "graph": find_graph(None if mode == "paste" else root, records),
         "tools": tools,
         "suspects": suspects,
-        "not_checked": not_checked,
+        "not_checked": list(dict.fromkeys(not_checked)),  # a fix round scopes twice
         "round": args.round,
         "state_dir": state_dir.as_posix(),
         "root": None if args.paste else root.as_posix(),
@@ -1197,7 +1221,7 @@ def main():
     parser.add_argument("--repo")
     parser.add_argument("--base")
     parser.add_argument("--since", help="review what changed after this commit (a fix round's starting point)")
-    parser.add_argument("--round", type=int, default=1, help="fix round number; 2 and up with --since adds rerun")
+    parser.add_argument("--round", type=int, help="fix round number, required with --since")
     parser.add_argument("--paste")
     parser.add_argument("--profile-hint")
     parser.add_argument("--own-repo", action="store_true", help="the repo is the user's own work: run its lint and test scripts")
@@ -1208,6 +1232,9 @@ def main():
         parser.error("paste file not found: " + args.paste)
     if not args.repo and not args.paste:
         parser.error("--repo or --paste is required")
+    if args.since and (args.round or 0) < 2:
+        parser.error("--since needs --round 2 or more")
+    args.round = 1 if args.round is None else args.round
     if args.round < 1:
         parser.error("--round starts at 1")
     output = prepare(args)
