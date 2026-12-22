@@ -15,7 +15,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the skill may sit inside the reviewed repo
 import prep  # noqa: E402
 
-ROLES = prep.ALWAYS + ("ui", "performance", "data_deploy", "privacy_law", "structure")
+ROLES = prep.ALWAYS + prep.EXTRA_ROLES + ("live_check",)
 # wider than prep's suspect pattern, which only has to point a reviewer at a line
 SECRETS = (
     dict(prep.SUSPECT_RULES)["secret"].pattern,

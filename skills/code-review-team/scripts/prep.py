@@ -32,6 +32,13 @@ MAX_WALK_FILES = 2000
 ALL_FILES = "*"  # a saved round-1 start that is no commit (and no legal ref name): all files were reviewed
 ALWAYS = ("hacker", "confused_user", "senior", "tester")
 CACHE_ROOT = "~/.cache/code-review-team"
+MAX_EXTRAS = 4
+# in SKILL.md's table order, which breaks cap ties; Live check is only ever added by the lead
+EXTRA_ROLES = ("ui", "performance", "data_deploy", "privacy_law", "structure", "visual", "ai_code", "docs",
+               "game_mod", "supply_chain", "stack_expert")
+DOCS_LINES = 40
+# main language -> stack skills; the stack expert joins only when one of them is installed
+STACK_SKILLS = {"csharp": ("dotnet-patterns", "csharp-testing"), "swift": ("write-swift",)}
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "target", ".next"}
 
 LANGS = {
@@ -441,32 +448,151 @@ def privacy_rule(item):
     return None
 
 
+STYLE_PATH = re.compile(r"\.(css|scss|sass|less|styl)$|(^|/)tailwind\.config\.[^/]+$", re.I)
+STYLE_CODE = re.compile(r"\bclass(Name)?\s*=|\bstyle\s*=|<style\b|StyleSheet\.create")
+AI_PATH = re.compile(
+    r"(^|/)(SKILL|AGENTS|CLAUDE)\.md$|(^|/)(copilot-instructions\.md|\.cursorrules|\.?mcp\.json|opencode\.jsonc?)$"
+    r"|(^|/)\.(claude|opencode|cursor|github|agents)/(agents|commands|skills|rules|prompts|settings[^/]*\.json)(/|$)"
+    r"|(^|/)(prompts|agents|skills)/.*\.(md|txt|ya?ml)$|\.(prompt|prompt\.md)$", re.I)
+AI_CODE = re.compile(
+    r"\b(openai|anthropic|claude_agent_sdk|modelcontextprotocol|langchain\w*|llama_?index|litellm|ollama|"
+    r"generativeai|genai|FastMCP|McpServer|ai-sdk|generateText|streamText)\b|chat\.completions|messages\.create")
+DOC_PATH = re.compile(r"\.(md|mdx|rst)$|(^|/)docs/", re.I)
+README = re.compile(r"(^|/)readme(\.[^/]*)?$", re.I)
+GAME_PATH = re.compile(
+    r"\.(uproject|uplugin|gd)$|(^|/)(project\.godot|fabric\.mod\.json|quilt\.mod\.json|(neoforge\.)?mods\.toml|"
+    r"mcmod\.info|modinfo\.json|About/About\.xml)$", re.I)
+GAME_CODE = re.compile(r"\busing\s+(static\s+)?(UnityEngine|BepInEx|HarmonyLib|StardewModdingAPI)\b|"
+                       r"\[(BepInPlugin|HarmonyPatch)\b|\bimport\s+net\.minecraft")
+GAME_PROJECT = {".csproj": r"UnityEngine|BepInEx|Harmony", "manifest.json": r'"(EntryDll|UniqueID|version_number)"'}
+LOCKFILE = re.compile(r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|"
+                      r"poetry\.lock|Pipfile\.lock|uv\.lock|Cargo\.lock|go\.sum|packages\.lock\.json|composer\.lock|"
+                      r"Gemfile\.lock)$")
+CI_PATH = re.compile(r"(^|/)(\.github/(workflows|actions)|\.circleci)/|(^|/)(action\.ya?ml|\.gitlab-ci\.yml|"
+                     r"azure-pipelines\.yml|Jenkinsfile)$")
+ARTIFACT = re.compile(r"\.(exe|dll|so|dylib|jar|class|wasm|node|pyd|pyc|bin|nupkg|whl|a|lib|o)$", re.I)
+MINIFIED = re.compile(r"\.(min|bundle)\.(js|mjs|cjs|css)$", re.I)
+
+
+def visual_rule(item):
+    if STYLE_PATH.search(item["path"]):
+        return "styling file"
+    markup = UI_PATH.search(item["path"]) or item["lang"] in ("javascript", "typescript")
+    if markup and any(STYLE_CODE.search(text) for _, text in item["added_lines"]):
+        return "classes or style props changed"
+    return None
+
+
+def ai_rule(item):
+    if AI_PATH.search(item["path"]):
+        return "prompt, skill or agent config"
+    if is_code(item) and item["lang"] not in ("json", "yaml", "toml") and AI_CODE.search(body(item)):
+        return "LLM or MCP SDK code"
+    return None
+
+
+def docs_rule(item):
+    return "documentation" if DOC_PATH.search(item["path"]) else None
+
+
+def game_rule(item):
+    if GAME_PATH.search(item["path"]):
+        return "game engine or mod file"
+    for suffix, pattern in GAME_PROJECT.items():
+        if item["path"].endswith(suffix) and re.search(pattern, body(item)):
+            return "game mod project file"
+    if is_code(item) and GAME_CODE.search(body(item)):
+        return "game or mod loader code"
+    return None
+
+
+def supply_rule(item):
+    path = item["path"]
+    if item["binary"]:
+        return "committed binary" if ARTIFACT.search(path) else None
+    if LOCKFILE.search(path):
+        return "lockfile"
+    if CI_PATH.search(path):
+        return "CI workflow"
+    if MINIFIED.search(path) or (item["lang"] == "javascript"
+                                 and any(len(text) > 5000 for _, text in item["added_lines"])):
+        return "minified bundle"
+    if dependency_lines(item) & {number for number, _ in item["added_lines"]}:
+        return "new dependency"
+    return None
+
+
 # role -> rule(item) returning why the file matters to that reviewer, or None
 FILE_RULES = {
     "ui": ui_rule,
     "performance": performance_rule,
     "data_deploy": data_rule,
     "privacy_law": privacy_rule,
+    "visual": visual_rule,
+    "ai_code": ai_rule,
+    "docs": docs_rule,
+    "game_mod": game_rule,
+    "supply_chain": supply_rule,
 }
+NOT_A_LANGUAGE = DOC_LANGS | {"", "json", "yaml", "toml", "xml"}
 
 
-def join_reviewers(records, changed_lines):
-    """Return ({role: {join, why}}, {role: records for its slice})."""
-    joins, matched = {}, {}
+def size(item):
+    return len(item["added_lines"]) + item["removed"] + item["skipped_lines"]
+
+
+def describe(hits):
+    why = "; ".join("%s: %s" % (item["path"], reason) for item, reason in hits[:3])
+    return why + ("; %d more" % (len(hits) - 3) if len(hits) > 3 else "")
+
+
+def stack_hits(records, helpers):
+    totals = {}
+    for item in records:
+        if item["lang"] not in NOT_A_LANGUAGE:
+            totals[item["lang"]] = totals.get(item["lang"], 0) + size(item)
+    if not totals:
+        return []
+    main = min(totals, key=lambda lang: (-totals[lang], lang))
+    skills = [name for name in STACK_SKILLS.get(main, ()) if name in helpers]
+    why = "main language %s, skill %s installed" % (main, ", ".join(skills))
+    return [(item, why) for item in records if item["lang"] == main] if skills else []
+
+
+def join_reviewers(records, changed_lines, helpers):
+    """Return ({role: {join, why, lines}}, {role: records for its slice}, [roles cut by the cap])."""
+    text = [item for item in records if not item["binary"]]
+    hits = {}
     for role, rule in FILE_RULES.items():
-        hits = [(item, rule(item)) for item in records]
-        hits = [(item, why) for item, why in hits if why]
-        matched[role] = [item for item, _ in hits]
-        why = "; ".join("%s: %s" % (item["path"], reason) for item, reason in hits[:3])
-        if len(hits) > 3:
-            why += "; %d more" % (len(hits) - 3)
-        joins[role] = {"join": bool(hits), "why": why or "nothing in scope matches"}
-    skipped = [item["skipped"] for item in records if item["skipped"]]
+        found = [(item, rule(item)) for item in (records if role == "supply_chain" else text)]
+        hits[role] = [(item, why) for item, why in found if why]
+    docs = [item for item, _ in hits["docs"]]
+    readme_with_code = any(README.search(item["path"]) for item in docs) and any(
+        is_code(item) and item["lang"] and not DOC_PATH.search(item["path"]) for item in text)
+    if sum(map(size, docs)) <= DOCS_LINES and not readme_with_code:
+        hits["docs"] = []
+    hits["stack_expert"] = stack_hits(text, helpers)
+
+    skipped = [item["skipped"] for item in text if item["skipped"]]
     large = changed_lines > STRUCTURE_LINES or bool(skipped)
-    matched["structure"] = records if large else []
-    why = "%d changed lines (joins above %d)" % (changed_lines, STRUCTURE_LINES)
-    joins["structure"] = {"join": large, "why": "; ".join(skipped[:3]) or why}
-    return joins, matched
+    hits["structure"] = [(item, "") for item in text] if large else []
+
+    joins, matched = {}, {}
+    for role in EXTRA_ROLES:
+        matched[role] = [item for item, _ in hits[role]]
+        why = describe(hits[role]) if hits[role] else "nothing in scope matches"
+        if role == "structure":
+            why = "; ".join(skipped[:3]) or "%d changed lines (joins above %d)" % (changed_lines, STRUCTURE_LINES)
+        joins[role] = {"join": bool(hits[role]) or (role == "structure" and large), "why": why,
+                       "lines": sum(map(size, matched[role]))}
+    ranked = sorted((role for role in EXTRA_ROLES if joins[role]["join"]), key=lambda role: -joins[role]["lines"])
+    left_out = []
+    for role in ranked[MAX_EXTRAS:]:
+        joins[role]["join"] = False
+        joins[role]["why"] = "left out by the cap of %d extra reviewers: %s" % (MAX_EXTRAS, joins[role]["why"])
+        matched[role] = []
+        left_out.append({"role": role, "lines": joins[role]["lines"]})
+    return joins, matched, left_out
 
 
 # ---------- helpers and graph ----------
@@ -479,6 +605,9 @@ untangle-codebase humanize-code code-simplification brasil-legal-skills receivin
 verification-before-completion surgical-patch safe-refactor investigate-first verify-and-stop fp-check
 uk-data-protection-compliance-checker us-privacy-law-applicability-checker dpdp-compliance-checker
 cross-border-transfer-analyst ecommerce-consumer-compliance-checker privacy-policy-drafter dpia-documenter
+unslop design-taste-frontend emil-design-eng writing-skills skill-creator llm-security skill-scanner
+agentic-actions-auditor humanize publish-mod coop-qa game-recon supply-chain-risk-auditor gha-security-review
+api-anything dotnet-patterns csharp-testing agent-desktop game-automation the-loop
 """.split())
 HELPER_PREFIXES = ("lgpd-", "gdpr-", "ccpa-", "hipaa-", "pci-", "privacy-")
 HOME_SKILLS = (".claude/skills", ".agents/skills", ".config/opencode/skills", ".cursor/skills", ".copilot/skills",
@@ -1157,7 +1286,8 @@ def prepare(args):
               "added": 0 if r["binary"] else len(r["added_lines"]) + r["skipped_lines"],
               "removed": r["removed"], "binary": r["binary"]} for r in records]
     changed_lines = sum(f["added"] + f["removed"] for f in files)
-    joins, matched = join_reviewers([r for r in records if not r["binary"]], changed_lines)
+    helpers = find_helpers(root if args.own_repo else None)
+    joins, matched, left_out = join_reviewers(records, changed_lines, helpers)
 
     folder = run_folder(cache_parent(target, name))
     fix_round = {}
@@ -1182,7 +1312,6 @@ def prepare(args):
                 slices[role] = "diff-%s.patch" % role
                 write_patch(folder, slices[role], items)
 
-    helpers = find_helpers(root if args.own_repo else None)
     suspects = find_suspects(whole_records, not_checked)
     tools = []
     if mode == "paste":
@@ -1197,6 +1326,7 @@ def prepare(args):
                   "changed_lines": changed_lines},
         "small_change": changed_lines <= SMALL_CHANGE_LINES and not any(r["skipped"] for r in records),
         "joins": joins,
+        "left_out_by_cap": left_out,
         "slices": slices,
         "profile": find_profile(root, args.profile_hint),
         "helpers": helpers,

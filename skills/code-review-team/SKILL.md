@@ -37,7 +37,7 @@ You still do these yourself:
 From `prep.json`:
 
 - `scope`: what's reviewed (`base`, `mode`, `files`, `changed_lines`); report a non-empty `note`.
-- `joins` (`ui`, `performance`, `data_deploy`, `privacy_law`, `structure`: `join`, `why`): a **floor**, on top of reviewers 1-4. Never drop one; add one, with a reason, when Step 2's table applies to what prep can't see (many users, unlimited reads, paid APIs, AI-written code). One line each: joins or not, and why.
+- `joins` (per role 5-15: `join`, `why`): a **floor**, on top of reviewers 1-4. Never drop one; `left_out_by_cap` is prep's decision (re-add only if the user asks). Add one, with a reason, when Step 2's table applies to what prep can't see (many users, unlimited reads, paid APIs, AI-written code). One line each: joins or not, and why.
 - `small_change`: if true, **small-change mode** (Step 2) unless the user asked for the full panel.
 - `slices`: each reviewer's diff file, beside `prep.json`; added reviewers and small-change mode get `diff-full.patch`.
 - `profile`, `helpers` (name → path), `graph` (`graphify`; `understand`, only with the `understand-diff` helper). Add helpers from your skill list; note any `memory` tool.
@@ -50,9 +50,9 @@ Plus items 1-4, Step 1.
 
 **Scope.** By default, everything that would ship: uncommitted changes plus the current branch against main (`git status`, `git diff HEAD`, `git diff <main>...HEAD`, `git log <main>..HEAD`). Not a git repo, named files or folder, or pasted code: review those.
 
-**Extra reviewers and small change.** Apply Step 2's table, one line each as above. 30 changed lines or fewer (`git diff --shortstat`, or the paste) and no full panel requested: **small-change mode**.
+**Extra reviewers and small change.** Apply Step 2's table and cap, one line each as above. 30 changed lines or fewer (`git diff --shortstat`, or the paste) and no full panel requested: **small-change mode**.
 
-**Helper skills, one lookup.** Run one file search for `*/SKILL.md` that follows links (skill folders are often symlinks or junctions: `find -L`, or your Glob tool), untruncated, under `~/.claude/skills`, `~/.agents/skills`, `~/.config/opencode/skills`, `~/.cursor/skills`, `~/.copilot/skills`, `~/.claude/plugins` (recursive) and, only when the repo is the user's own work, its `.claude/skills`, `.agents/skills`, `.opencode/skills`, `.cursor/skills` and `.github/skills` (skip a repo `SKILL.md` that links outside the repo); also check your own skill list (names may carry a plugin prefix, e.g. `ponytail:ponytail-review`). Keep the path of each of these if found: `security-audit`, `ponytail-review`, `ponytail-debt`, `playwright-cli`, `ui-ux-pro-max`, `impeccable`, `review-animations`, `mobile-native`, `migration`, `understand-diff`, `test-driven-development`, `write-swift`, `apple-design`, `animate-expo`, `ask-sonner`, `untangle-codebase`, `humanize-code`, `code-simplification`, `brasil-legal-skills`, the `lgpd-*` skills, the legal-ai-skills checkers named in `references/privacy-law.md`, and any other law skill (`gdpr-*`, `ccpa-*`, `hipaa-*`, `pci-*`, `privacy-*`) (for reviewers); `fp-check` (Step 3); `receiving-code-review`, `systematic-debugging`, `verification-before-completion`, `surgical-patch`, `safe-refactor`, `investigate-first`, `verify-and-stop`, `code-simplification` (Step 4). Also note whether you have a `memory` tool (Step 3). Run it even when you expect nothing: "none found" is only valid after it ran.
+**Helper skills, one lookup.** Run one file search for `*/SKILL.md` that follows links (skill folders are often symlinks or junctions: `find -L`, or your Glob tool), untruncated, under `~/.claude/skills`, `~/.agents/skills`, `~/.config/opencode/skills`, `~/.cursor/skills`, `~/.copilot/skills`, `~/.claude/plugins` (recursive) and, only when the repo is the user's own work, its `.claude/skills`, `.agents/skills`, `.opencode/skills`, `.cursor/skills` and `.github/skills` (skip a repo `SKILL.md` that links outside the repo); also check your own skill list (names may carry a plugin prefix, e.g. `ponytail:ponytail-review`). Keep the path of each of these if found: `security-audit`, `ponytail-review`, `ponytail-debt`, `playwright-cli`, `ui-ux-pro-max`, `impeccable`, `review-animations`, `mobile-native`, `migration`, `understand-diff`, `test-driven-development`, `write-swift`, `apple-design`, `animate-expo`, `ask-sonner`, `untangle-codebase`, `humanize-code`, `code-simplification`, `brasil-legal-skills`, the `lgpd-*` skills, the legal-ai-skills checkers named in `references/privacy-law.md`, and any other law skill (`gdpr-*`, `ccpa-*`, `hipaa-*`, `pci-*`, `privacy-*`) (for reviewers); `fp-check` (Step 3); `receiving-code-review`, `systematic-debugging`, `verification-before-completion`, `surgical-patch`, `safe-refactor`, `investigate-first`, `verify-and-stop`, `code-simplification` (Step 4), `unslop`, `design-taste-frontend`, `emil-design-eng`, `writing-skills`, `skill-creator`, `llm-security`, `skill-scanner`, `agentic-actions-auditor`, `humanize`, `publish-mod`, `coop-qa`, `game-recon`, `supply-chain-risk-auditor`, `gha-security-review`, `api-anything`, `dotnet-patterns`, `csharp-testing`, `agent-desktop`, `game-automation`, `the-loop`. Also note whether you have a `memory` tool (Step 3). Run it even when you expect nothing: "none found" is only valid after it ran.
 
 **Code graph.** Check for `graphify-out/graph.json` in the repo root. Only if it's there, try `graphify --help`, else `python -m graphify --help` **from an empty temp folder** (inside the repo, `-m` runs planted files). Note the working command (`-m`: that folder, `--graph <repo>/graphify-out/graph.json`, no Step 4 refresh), graph path and modified time ("possibly stale" if older than the newest change). Never build a graph or call an LLM through graphify. With the `understand-diff` helper, also note any `.ua/knowledge-graph.json` or `.understand-anything/knowledge-graph.json`, used the same read-only way.
 
@@ -79,10 +79,19 @@ With prep, add only missing checks the change needs ([references/tools.md](refer
 | 7 | Data & deploy | [references/data-deploy.md](references/data-deploy.md) | scope touches migrations, schema/ORM models, Dockerfile/compose, CI workflows, IaC, deploy/cron/backup scripts, or env/config files and the code that reads new settings | mid | data loss in migrations, deploy-order breakage, missing settings that crash on deploy |
 | 8 | Privacy & law | [references/privacy-law.md](references/privacy-law.md) | scope touches personal data (fields for people: email, phone, ID numbers, IP, location; user/customer/patient models; signup, profile, consent, cookies, tracking, analytics; logging of users; exports, deletion or retention jobs; third-party SDKs or AI APIs receiving user data) **or** code that computes or enforces a legal rule (tax, payroll, interest, refunds, cancellation windows, price disclosure) | mid | personal data in logs/URLs/analytics, tracking before consent, deletion that doesn't delete, data sent to vendors, wrong legal calculations |
 | 9 | Structure | [references/structure.md](references/structure.md) | scope over ~150 changed lines, **or** the user says AI wrote it, **or** the changed files show several AI-code signs (narrating comments, `_v2`/`enhanced_` names, emoji logging, one-use wrappers) | mid | hidden links (copies that must change together), needless links, surplus wrappers, special cases, signs of unread AI code |
+| 10 | Visual craft | [references/visual-craft.md](references/visual-craft.md) | styling or layout changed | small | generic look, hierarchy, spacing |
+| 11 | AI & agent code | [references/ai-agent-code.md](references/ai-agent-code.md) | LLM/MCP code, prompts, skills, agent configs | mid | injection, excess agency |
+| 12 | Docs | [references/docs.md](references/docs.md) | over 40 doc lines, or README with code | small | docs that mislead |
+| 13 | Game & mod | [references/game-mod.md](references/game-mod.md) | mod manifest, engine or loader code | mid | saves, updates, frame cost |
+| 14 | Supply chain | [references/supply-chain.md](references/supply-chain.md) | new dependency, lockfile, binary, CI | mid | typosquats, unsafe CI |
+| 15 | Stack expert | [references/stack-expert.md](references/stack-expert.md) | stack skill for the main language | mid | language traps |
+| 16 | Live check | [references/live-check.md](references/live-check.md) | only if the user asks, own repo | mid | failures seen running it |
+
+**Cap:** 1-4 always run; at most **4** of 5-15 join, those with most changed lines (ties: table order). Live check doesn't count.
 
 **Model tier.** The table's tiers are the **balanced** profile. The profile from Step 0 shifts them:
 
-| Profile | Small reviewers (2, 4, 5) | Mid reviewers (3, 6, 7, 8, 9) | Hacker on security code (top) |
+| Profile | Small reviewers (2, 4, 5, 10, 12) | Mid reviewers (3, 6-9, 11, 13-16) | Hacker on security code (top) |
 |---|---|---|---|
 | economy | small | small | mid (other code: small) |
 | balanced | small | mid | top |
@@ -93,7 +102,7 @@ Start each reviewer on its tier, first match wins:
 2. Your subagent tool's own model option, e.g. Claude Code's `model`: small `haiku`, mid `sonnet`, top `opus`, max `fable` if accepted, else `opus`.
 3. The default model.
 
-**Strengths (max profile only).** Two roles have a model that is better at their job than the tier's: under **max**, start the UI & accessibility reviewer on an agent named `review-visual` and the hacker on security code on `review-security`, when your subagent tool can start them; else use the tier as above (Claude Code's `model`: `fable` for both). `code-team-init` creates them only from models the user can use, and may put agents on different vendors so the panel isn't one model family; take the agents as they are, never swap vendors yourself.
+**Strengths (max profile only).** Two roles have a model that is better at their job than the tier's: under **max**, start the UI and Visual craft reviewers on an agent named `review-visual` and the hacker on security code on `review-security`, when your subagent tool can start them; else use the tier as above (Claude Code's `model`: `fable` for both). `code-team-init` creates them only from models the user can use, and may put agents on different vendors so the panel isn't one model family; take the agents as they are, never swap vendors yourself.
 
 Tiers are recommended, never required:
 - No way to choose a model, or the user/project says not to use tiers ("no model tiers", "use my default model"): every reviewer runs on the default model.
@@ -101,11 +110,11 @@ Tiers are recommended, never required:
 - Say it in one line under *Not checked* only when a reviewer ran below its tier ("Hacker ran on mid: top tier unavailable"), since its findings may be weaker. Otherwise write nothing about tiers.
 
 **Small-change mode** (Step 0): two subagents instead of one per reviewer, still never you alone:
-- **A** covers Hacker + Senior engineer, plus Performance, Data & deploy, Privacy & law and Structure if they join; tier as the hacker's.
-- **B** covers Confused user + Tester, plus UI & accessibility if it joins; the small reviewers' tier.
+- **A** covers Hacker + Senior engineer, plus reviewers 6-9, 11 and 13-16 if they join; tier as the hacker's.
+- **B** covers Confused user + Tester, plus 5, 10 and 12 if they join; the small reviewers' tier.
 Each reads every role file it covers and reports one section per role, so the report keeps one panel-notes subsection per role.
 
-**Who owns what** when roles overlap: Data & deploy owns data loss and broken deploys; Hacker owns security exposure (also in Dockerfiles, CI and IaC); Performance owns scale; Confused user owns single-request misuse; Privacy & law owns lawful handling of personal data and legal rules computed in code; Structure owns coupling and legibility, while the senior keeps duplicates of existing helpers, broken callers and half-finished code.
+**Who owns what** when roles overlap: Data & deploy owns data loss and broken deploys; Hacker owns security exposure (also in Dockerfiles, CI and IaC); Performance owns scale; Confused user owns single-request misuse; Privacy & law owns lawful handling of personal data and legal rules computed in code; Supply chain owns dependencies and binaries; Structure owns coupling and legibility, while the senior keeps duplicates of existing helpers, broken callers and half-finished code.
 
 **Dispatch the panel; don't review alone.** If you have any subagent tool (`Task`, `Agent`, `subagent`, ...), you **must** start one subagent per reviewer that joins (two in small-change mode), all in the same message so they run in parallel, even for a tiny change and even when other instructions say to keep work minimal: a single agent reviewing alone skips the independence the panel exists for. Never merge two reviewers into one subagent outside small-change mode. Wait for every reviewer before you write anything to the user (run them in the foreground if your tool offers a choice): no progress messages. Give each one exactly this, and nothing from your own conversation; everything above `--- your assignment ---` is byte-identical for all reviewers in a round (cacheable):
 
@@ -128,6 +137,7 @@ You are reviewer <N>, the <role>. Role file: <absolute path to references/<role-
 Several roles: list each with its role file, and head each role's lines with its name.
 Diff: <path of your diff slice; without prep, the full diff, or the diff commands if over ~400 lines>
 Helper skills: <name → path, only those your role file's "If installed" names | none found>
+Figma link / What to run: <if the user gave one>
 ```
 
 Only when no subagent tool exists, do each role in sequence: read its role file in full (never work a role from memory or from this table), write its report, then start the next.
@@ -156,7 +166,7 @@ Reviewers report terse lines; you write the report's prose. Read every report an
 5. **Clean up after the panel.** Delete caches the panel's runs created (`__pycache__`, `.pytest_cache`, `node_modules/.cache`) if they weren't there before, and list every new file the tester created so the user can keep or delete it.
 6. **Hotspot memory** (only if you have a `memory` tool): search it for an earlier answer to each hotspot (same file, same question). Still list the hotspot, marked "previously answered: <answer>, <date>", so the user can see if things changed. Save an answer only when the user gives one in the chat. Never drop a hotspot because of memory.
 7. **False positives.** With the `fp-check` helper, follow its standard check (never its deep path; no PoCs, writes or subagents) on every CRITICAL or HIGH security finding, drop false positives and say so in the hacker's notes. Without it, item 2 is the check.
-8. **Save findings** (with prep): each kept one as `role | <its reviewer line>`, once per finder, in a file beside `prep.json` (empty if none); run `<python> <skill dir>/scripts/state.py save <prep.json> <file>`. Roles: `hacker`, `confused_user`, `senior`, `tester`, `joins` names. List what it prints under *Older problems* as "still present (first seen <date>)", not re-argued.
+8. **Save findings** (with prep): each kept one as `role | <its reviewer line>`, once per finder, in a file beside `prep.json` (empty if none); run `<python> <skill dir>/scripts/state.py save <prep.json> <file>`. Roles: `hacker`, `confused_user`, `senior`, `tester`, `joins` names, `live_check`. List what it prints under *Older problems* as "still present (first seen <date>)", not re-argued.
 9. **Apply the gate** and give **one** verdict:
 
 **APPROVED TO SHIP** only if all of these hold:

@@ -123,7 +123,7 @@ class PrepTest(unittest.TestCase):
         self.assertEqual(data["scope"]["files"][0]["lang"], "python")
         for role in ("hacker", "confused_user", "senior", "tester"):
             self.assertEqual(data["slices"][role], "diff-full.patch")
-        self.assertEqual(set(data["joins"]), {"ui", "performance", "data_deploy", "privacy_law", "structure"})
+        self.assertEqual(set(data["joins"]), set(prep.EXTRA_ROLES))
         for key in ("helpers", "graph", "tools", "suspects", "not_checked", "profile"):
             self.assertIn(key, data)
         self.assertTrue(self.out.parent.name.startswith("run-"))
@@ -316,6 +316,79 @@ class PrepTest(unittest.TestCase):
         self.assertTrue(data["small_change"])
         self.assertFalse(data["joins"]["structure"]["join"])
 
+    def joined(self, files, base=None):
+        self.feature(files, base)
+        data = self.prep()
+        return data, {role for role, value in data["joins"].items() if value["join"]}
+
+    def test_visual_join(self):
+        data, joins = self.joined({"a.scss": ".x { margin: 1px }\n", "b.tsx": '<div className="p-4" />\n',
+                                   "c.tsx": "export const n = 1\n"})
+        self.assertIn("visual", joins)
+        patch = self.slice(data, "visual")
+        self.assertIn("b.tsx", patch)
+        self.assertNotIn("c.tsx", patch)
+
+    def test_ai_code_join(self):
+        data, joins = self.joined({"skills/x/SKILL.md": "# x\n", "bot.py": "import anthropic\n", "a.py": "x = 1\n"})
+        self.assertIn("ai_code", joins)
+        self.assertNotIn("a.py", self.slice(data, "ai_code"))
+        self.assertIn("bot.py", self.slice(data, "ai_code"))
+
+    def test_docs_join_over_forty_lines(self):
+        self.assertNotIn("docs", self.joined({"docs/a.md": "text\n" * 40})[1])
+        self.commit({"docs/a.md": "text\n" * 41})
+        self.assertTrue(self.prep()["joins"]["docs"]["join"])
+
+    def test_docs_join_readme_with_code(self):
+        self.assertIn("docs", self.joined({"README.md": "hi\nmore\n", "a.py": "x = 1\n"})[1])
+
+    def test_game_mod_join(self):
+        data, joins = self.joined({"Plugin.cs": "using BepInEx;\n", "a.py": "x = 1\n"})
+        self.assertIn("game_mod", joins)
+        self.assertNotIn("a.py", self.slice(data, "game_mod"))
+
+    def test_supply_chain_join(self):
+        self.assertIn("supply_chain", self.joined({"requirements.txt": "reqeusts==1.0\n"})[1])
+
+    def test_supply_chain_join_for_binaries_and_workflows(self):
+        data, joins = self.joined({"lib/x.dll": b"MZ\0\0", ".github/workflows/ci.yml": "on: push\n",
+                                   "logo.png": b"\x89PNG\0"})
+        self.assertIn("supply_chain", joins)
+        self.assertNotIn("logo.png", data["joins"]["supply_chain"]["why"])
+
+    def test_stack_expert_needs_an_installed_skill(self):
+        self.assertNotIn("stack_expert", self.joined({"a.cs": "class A {}\n"})[1])
+        skill = self.home / ".claude" / "skills" / "dotnet-patterns" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("x")
+        self.assertTrue(self.prep()["joins"]["stack_expert"]["join"])
+        self.commit({"b.py": "x = 1\n" * 5})  # python is now the main language, with no skill for it
+        self.assertFalse(self.prep()["joins"]["stack_expert"]["join"])
+
+    FIVE = {"migrations/001.sql": "SELECT 1;\n" * 10, "SKILL.md": "text\n" * 8, "g.uproject": "{}\n" * 6,
+            "requirements.txt": "a==1\n" * 4, "m.py": "email = 1\n" * 2}
+
+    def test_cap_keeps_the_four_with_most_lines(self):
+        data, joins = self.joined(self.FIVE)
+        self.assertEqual(joins, {"data_deploy", "ai_code", "game_mod", "supply_chain"})
+        self.assertEqual(data["left_out_by_cap"], [{"role": "privacy_law", "lines": 2}])
+        self.assertIn("cap", data["joins"]["privacy_law"]["why"])
+        self.assertNotIn("privacy_law", data["slices"])
+
+    def test_cap_tie_goes_to_table_order(self):
+        data, _ = self.joined(dict(self.FIVE, **{"m.py": "email = 1\n" * 4}))
+        self.assertEqual([r["role"] for r in data["left_out_by_cap"]], ["supply_chain"])
+
+    def test_live_check_never_joins(self):
+        self.feature({"app.tsx": "// check it running, live check\n"})
+        data = self.prep("--own-repo")
+        self.assertNotIn("live_check", data["joins"])
+        self.assertNotIn("live_check", data["slices"])
+
+    def test_every_extra_role_can_save_findings(self):
+        self.assertLessEqual(set(prep.EXTRA_ROLES) | {"live_check"}, set(state.ROLES))
+
     def test_structure_join(self):
         self.feature({"a.py": "x = 1\n" * 151})
         data = self.prep()
@@ -476,7 +549,8 @@ class PrepTest(unittest.TestCase):
         data = self.prep()
         self.assertEqual(data["scope"]["changed_lines"], 200001)
         self.assertFalse(data["small_change"])
-        self.assertEqual(data["joins"]["structure"], {"join": True, "why": "file too large to analyse: big.py"})
+        self.assertEqual(data["joins"]["structure"],
+                         {"join": True, "why": "file too large to analyse: big.py", "lines": 200001})
 
     def test_oversized_one_line_file_is_not_a_small_change(self):
         self.feature({"a.py": "x = 1\n"})
