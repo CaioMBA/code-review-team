@@ -30,7 +30,7 @@ Hard evidence before opinions. Rules:
 | Check | Command |
 |---|---|
 | Secrets | `gitleaks detect --no-banner` or `trufflehog filesystem . --no-update`; otherwise grep changed files for `key`, `secret`, `token`, `password`, `sk_live_`, `AKIA`, `-----BEGIN` |
-| Broader static analysis | `semgrep scan --config auto` (downloads rules, so it needs network) |
+| Broader static analysis | `semgrep scan --metrics=off --error --config <the project's own rules file>`, only when the project already has rules; never `--config auto` or `semgrep ci` |
 | Whitespace/conflict markers | `git diff --check` |
 | Tracked env files | `git ls-files | grep -i '\.env'` |
 | Structural search (duplicates, callers) | `ast-grep run -p '<pattern>' -l <lang>` (also `sg`) |

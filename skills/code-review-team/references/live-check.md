@@ -18,5 +18,5 @@ Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says
 
 - **`playwright-cli`** - for web apps. No `attach`, install, `npx` download, `gh`, `state-save` or `webmcp-call`; run it from a temp folder outside the repo.
 - **`agent-desktop`** - for desktop apps: only the app this review started; no clipboard, notifications, other windows, `--force`, sandbox or install.
-- **`game-automation`** - for games and mods; kill only processes you started; no `um win setup`, registry writes, mod changes or online games; ask if the user is active.
+- **`game-automation`** - for games and mods; kill only processes you started; no `um win setup`, registry writes, mod changes or online games; if the user seems active, stop and say so under Checked.
 - **`the-loop`** - its pass criteria only; never run `watch-skill`. Take screenshots with `playwright-cli` or the role's own tool and judge them as in check 5; never its fixing steps.

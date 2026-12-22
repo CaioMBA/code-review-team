@@ -18,4 +18,6 @@ Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says
 
 - **`supply-chain-risk-auditor`** (Restricted) - read it as a checklist only (its risk criteria and "Reading the report"); **never run its scripts**.
 - **`gha-security-review`** - its threat model and safe patterns for check 5. Run no proof of concept; use no Bash or subagents for it.
+- **`open-source-license`** (new dependency or licence): "For Compliance Review", `references/compliance/checklist.md`, `common-issues.md`; generate no licence text, run nothing.
+- **`oss-review-anthropics`** (Restricted): Steps 2-6 only; skip its profile precondition and connectors; write nothing.
 - **`api-anything`** - only its already connected tools, for read operations on public registries, as in check 2; never `npx` or `learn_site`, and no publish, share, login, heal, write operations or `find_sites` for other domains.

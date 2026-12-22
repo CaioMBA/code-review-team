@@ -1074,6 +1074,16 @@ class PrepTest(unittest.TestCase):
         self.feature({"a.py": "x = 1\n"})
         self.assertEqual(set(self.prep()["helpers"]), {"variant-analysis", "brazil-lgpd"})
 
+    def test_helper_list_matches_skill_md(self):
+        skill = Path(__file__).resolve().parents[1]
+        text = (skill / "SKILL.md").read_text(encoding="utf-8")
+        listed = text.split("Keep the path of each of these if found:")[1].split("Also note whether")[0]
+        privacy = (skill / "references" / "privacy-law.md").read_text(encoding="utf-8")
+        legal_ai = privacy.split("**legal-ai-skills**")[1].split("Never start its")[0]
+        checkers = set(re.findall(r"`([a-z0-9-]+)`", legal_ai))
+        self.assertTrue(checkers)
+        self.assertEqual(set(re.findall(r"`([a-z0-9-]+)`", listed)) | checkers, prep.HELPERS)
+
     def link_dir(self, link, target):
         link.parent.mkdir(parents=True, exist_ok=True)
         if os.name == "nt":

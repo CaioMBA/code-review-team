@@ -48,8 +48,6 @@ More helpers, at most 2, those that match the change best:
 - **`secret-serialization`** - "Credential Fields", "Investigation Process", "What Not To Report".
 - **`security-review`** - "Do Not Flag", "Review Process", "Quick Patterns Reference" and the matching `references/` or `languages/` file; no Bash or subagents for it.
 - **`code-security`** - "Language-Specific Priority Rules" and the matching `rules/` file; its "secure" examples don't prove a fix.
-- **`semgrep`** (Restricted) - "Running Scans", "Output Formats", "Anti-Patterns to Avoid". Only if prep didn't run it: `--metrics=off` with explicit rulesets; never `--config auto`, `semgrep ci`, autofix, installs, docker or its MCP platform tools; no rule files in the repo.
-- **`sarif-parsing`** (Restricted) - only when the scope or tool results hold SARIF: "Tool Selection Guide", "Common Pitfalls", `resources/jq-queries.md`. Read only; no installs or output files.
 
 ## Hotspots
 

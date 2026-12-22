@@ -50,8 +50,6 @@ Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says
   - `gdpr-compliance-sushegaad` (EU, UK): "Workflow 1", "Workflow 4", "Key Article Quick Reference"; verify recent items.
   - `ccpa-cpra-compliance` (Restricted): `references/workflows.md` 1-2 and "Key Definitions"; quote no cites or amounts.
   - `state-law-applicability` (Restricted): Steps 1-6; no script; its thresholds are outdated.
-  - `open-source-license` (new dependency or licence): "For Compliance Review", `references/compliance/checklist.md`, `common-issues.md`; generate no licence text, run nothing.
-  - `oss-review-anthropics` (Restricted): Steps 2-6 only; skip its profile precondition and connectors; write nothing.
 - **`secret-serialization`**: "Credential Fields", "Investigation Process", "What Not To Report", for personal data leaking through repr, JSON, logs or spans.
 - **Other law skills** (`gdpr-*`, `ccpa-*`, `hipaa-*`, `pci-*`, `privacy-*` and similar): read only the parts that check code, the same way. Never run their audits or write their documents.
 
