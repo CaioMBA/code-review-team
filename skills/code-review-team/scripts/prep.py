@@ -460,12 +460,12 @@ def join_reviewers(records, changed_lines):
 
 # ---------- helpers and graph ----------
 
-# SKILL.md Step 0 item 7, plus the legal-ai-skills checkers named in references/privacy-law.md
+# SKILL.md's helper search, plus the legal-ai-skills checkers named in references/privacy-law.md
 HELPERS = set("""
 security-audit ponytail-review ponytail-debt playwright-cli ui-ux-pro-max impeccable review-animations
 mobile-native migration understand-diff test-driven-development write-swift apple-design animate-expo ask-sonner
 untangle-codebase humanize-code code-simplification brasil-legal-skills receiving-code-review systematic-debugging
-verification-before-completion surgical-patch safe-refactor investigate-first verify-and-stop
+verification-before-completion surgical-patch safe-refactor investigate-first verify-and-stop fp-check
 uk-data-protection-compliance-checker us-privacy-law-applicability-checker dpdp-compliance-checker
 cross-border-transfer-analyst ecommerce-consumer-compliance-checker privacy-policy-drafter dpia-documenter
 """.split())

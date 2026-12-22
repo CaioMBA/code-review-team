@@ -25,10 +25,4 @@ Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says
 
 ## Output
 
-For each finding:
-
-```
-[SEVERITY] path:line — <problem>  (new|existing)
-Case: <the concrete consequence>
-Fix: <smallest fix: reuse path/to/helper, delete, merge, split by job…>
-```
+Use the finding format from your prompt. Case: the concrete consequence. Fix: reuse `path/to/helper`, delete, merge or split by job.

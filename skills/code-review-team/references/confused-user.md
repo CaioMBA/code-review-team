@@ -25,11 +25,4 @@ Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says
 
 ## Output
 
-For each finding:
-
-```
-[SEVERITY] path:line — <problem>  (new|existing)
-Case: <what the user does> → <what happens> → <what they see>
-Ran: <command and output> | Not run: <why>
-Fix: <smallest fix: validation, a clear message, disable the button, idempotency…>
-```
+Use the finding format from your prompt. Case: what the user does → what happens → what they see; end it with the command you ran and its output, or why you didn't run one.

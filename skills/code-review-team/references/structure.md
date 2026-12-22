@@ -35,12 +35,4 @@ Structure alone never makes a change CRITICAL.
 
 ## Output
 
-For each finding:
-
-```
-[SEVERITY] path:line — <problem>  (new|existing)
-Case: <what has to change together, or what breaks or confuses the next change, concretely>
-Fix: <smallest fix: one source of truth at path, move X next to Y, inline the wrapper, delete…>
-```
-
-If the change has many structure findings (5 or more), add one line at the end: "Full restructure: run /untangle-codebase or /humanize-code separately (they change code)."
+Use the finding format from your prompt. Case: what has to change together, or what breaks or confuses the next change. Fix: one source of truth at path, move X next to Y, inline the wrapper or delete. With 5 or more structure findings, add in "Checked:": "Full restructure: run /untangle-codebase or /humanize-code separately (they change code)."

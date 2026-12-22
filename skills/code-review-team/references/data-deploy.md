@@ -34,10 +34,4 @@ Rules: read-only, never run anything that writes, installs, downloads or waits f
 
 ## Output
 
-For each finding:
-
-```
-[SEVERITY] path:line — <problem>  (new|existing)
-Case: <deploy/run X → what is lost or what crashes, concretely>
-Fix: <smallest fix or short diff>
-```
+Use the finding format from your prompt. Case: deploy or run X → what is lost or what crashes, concretely.

@@ -25,13 +25,4 @@ Rules: the helper adds checks; your steps above still run. Your output format an
 
 ## Output
 
-```
-Cases that must work: <short list>
-Ran: <command> → <N passed, M failed>
-[SEVERITY] path:line — <problem>  (new|existing)
-Case: <failing test name + relevant output, or the false-confidence pattern>
-Fix: <smallest fix>
-New test files: <paths, and whether they pass>, so the user can keep or delete them
-```
-
-Nothing found in your role: say so, with the commands you ran.
+Use the finding format from your prompt. Case: failing test name and relevant output, or the false-confidence pattern. In "Checked:" give the cases that must work, each command you ran with N passed / M failed, and any new test files (paths, pass or fail) so the user can keep or delete them. Nothing found: say so, with the commands you ran.

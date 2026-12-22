@@ -8,6 +8,10 @@ Hard evidence before opinions. Rules:
 - Run tools from the repo root, with a time limit (≈2 minutes each). A tool that hangs or needs setup (database, env vars) is *Not checked*, with the reason.
 - Record `command → one-line result`. Keep raw output of failures for the reviewers.
 
+## Prep runs these for you
+
+`scripts/prep.py` runs, when the tool is installed and the change calls for it: `git diff --check`, gitleaks, osv-scanner, semgrep (only with a `.semgrep.yml`), actionlint and zizmor (workflow changes), ruff, ast-grep (rules in `scripts/rules/`), humanize-code's `scan-tells.sh`, SonarQube (read-only, only with `SONAR_HOST_URL`, `SONAR_TOKEN` and a project key), and, with `--own-repo`, the `package.json` lint/typecheck/test scripts, knip, and the Python, Go, .NET and Rust tests. Don't run them again. The rest of this file is for what it skipped, or for a review without prep.
+
 ## By stack
 
 | Stack (detect by) | Lint / static | Types | Tests | Dependency audit |

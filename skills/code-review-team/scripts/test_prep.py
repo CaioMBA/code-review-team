@@ -598,6 +598,11 @@ class PrepTest(unittest.TestCase):
         self.assertEqual(set(helpers), {"security-audit", "lgpd-dsar", "gdpr-check", "impeccable"})
         self.assertEqual(helpers["security-audit"], (first.resolve() / "SKILL.md").as_posix())
 
+    def test_helpers_lists_fp_check(self):
+        self.skill(self.home / ".claude" / "plugins" / "cache" / "tob" / "skills", "fp-check")
+        self.feature({"a.py": "x = 1\n"})
+        self.assertEqual(set(self.prep()["helpers"]), {"fp-check"})
+
     def link_dir(self, link, target):
         link.parent.mkdir(parents=True, exist_ok=True)
         if os.name == "nt":

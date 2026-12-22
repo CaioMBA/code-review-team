@@ -58,11 +58,4 @@ You are not a lawyer and the report isn't legal advice: report what the code doe
 
 ## Output
 
-For each finding:
-
-```
-[SEVERITY] path:line — <problem>  (new|existing)
-Case: <whose data or which rule, what happens, who sees it or what the result is, concretely>
-Fix: <smallest fix or short diff>
-Law: <article, only one a law skill you read states; never from memory - omit the line otherwise>
-```
+Use the finding format from your prompt. Case: whose data or which rule, what happens, who sees it or what the result is. End the fix with `Law: <article>`, only one a law skill you read states, never from memory; omit it otherwise.

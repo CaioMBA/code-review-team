@@ -37,11 +37,4 @@ Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says
 
 ## Output
 
-For each finding:
-
-```
-[SEVERITY] path:line — <problem>  (new|existing)
-Case: <what happens, concretely>
-Breaks at: <load, and why>
-Fix: <smallest fix or short diff>
-```
+Use the finding format from your prompt. Case: what happens, and at what load it breaks and why.

@@ -47,12 +47,4 @@ If safety depends on intent you can't know (a route without auth that might be p
 
 ## Output
 
-For each finding:
-
-```
-[SEVERITY] path:line — <problem>  (new|existing)
-Case: <how an attacker uses it, concretely>
-Fix: <smallest fix or short diff>
-```
-
-Then hotspots.
+Use the finding format from your prompt. Case: how an attacker uses it, concretely.

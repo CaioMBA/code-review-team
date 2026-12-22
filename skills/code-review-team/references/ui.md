@@ -32,12 +32,4 @@ Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says
 
 ## Output
 
-For each finding:
-
-```
-[SEVERITY] path:line — <problem>  (new|existing)
-Case: <who> does <what> → <what happens> → <what they see/hear>
-Fix: <smallest fix or short diff>
-```
-
-Example Case: "A screen-reader user tabs to the submit icon → it has no name → they hear 'button' and don't know what it does."
+Use the finding format from your prompt. Case: who does what → what happens → what they see or hear, e.g. "A screen-reader user tabs to the submit icon → it has no name → they hear 'button' and don't know what it does."
