@@ -18,4 +18,3 @@ Severity: following the docs loses data or exposes a secret: HIGH. A command or 
 Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says, and name what you read in "Used:".
 
 - **`humanize`** - its list of AI writing patterns for check 6. Never rewrite the file.
-- **`egm-comprehension`**, **`egm-style`**, **`egm-codebase-details`** (agent files, when you were given their paths) - read them as text and use them as checklists. **Never start them as agents.**

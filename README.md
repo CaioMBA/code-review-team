@@ -98,7 +98,7 @@ The squad is complete on its own. If any of these skills are installed next to i
 | `ponytail-review`, `ponytail-debt` | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | Senior | lean checks (delete, reuse, stdlib, yagni) and `shortcut:` markers whose limit you've outgrown |
 | `playwright-cli` | [microsoft/playwright-cli](https://github.com/microsoft/playwright-cli) | Confused user, UI | drives the changed flow in a real browser, if the app starts locally with no setup |
 | `ui-ux-pro-max` | [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | UI | accessibility and UX rules |
-| `impeccable` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | UI | UI audit (only if its CLI is already set up) |
+| `impeccable` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | UI | UI audit rules, read as a checklist |
 | `review-animations`, `mobile-native` | [emilkowalski/skill](https://github.com/emilkowalski/skill) | UI | motion review and mobile-web checks |
 | `receiving-code-review`, `systematic-debugging`, `verification-before-completion` | [obra/superpowers](https://github.com/obra/superpowers) | fix loop | checks each finding before fixing, debugs failing fixes, verifies before claiming round 2 |
 | a `memory` tool, e.g. opencode-mem | [tickernelz/opencode-mem](https://github.com/tickernelz/opencode-mem) (OpenCode plugin) | Lead | remembers your answers to hotspots and shows them next time |

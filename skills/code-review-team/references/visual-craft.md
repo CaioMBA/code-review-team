@@ -20,7 +20,7 @@ Severity: content hidden, overlapping or unreadable for some users: HIGH. Broken
 
 Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says, and name what you read in "Used:". They build UI; you only read their rules.
 
-- **`unslop`** - its list of tells and its order (spacing, color, icons, copy, type, layout) as a checklist. Never its redesign or image steps.
-- **`design-taste-frontend`** - the anti-slop rules. Run no checker and load no page from a stranger's code.
+- **`unslop`** - its list of tells and its order (spacing, color, icons, copy, type, layout) as a checklist. Never its redesign or image steps; run none of its scripts.
+- **`design-taste-frontend`** - the anti-slop rules. Read its file only: never invoke it as a skill (it registers a Stop hook) and run none of its scripts, even on your own repo.
 - **`emil-design-eng`** - press, hover, popover and transition details for check 5.
-- **`impeccable`** - its critique and audit rules; never its commands that edit files.
+- **`impeccable`** - its critique and audit rules; read as text: run no `scripts/impeccable` command, save no report, start no subagents.
