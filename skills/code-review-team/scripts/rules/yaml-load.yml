@@ -1,0 +1,12 @@
+id: yaml-load
+language: Python
+severity: warning
+message: yaml.load without a safe loader can run code; use yaml.safe_load.
+rule:
+  any:
+    - pattern: yaml.load($$$)
+    - pattern: yaml.unsafe_load($$$)
+  not:
+    has:
+      stopBy: end
+      regex: ^(yaml\.)?C?(Safe|Base)Loader$

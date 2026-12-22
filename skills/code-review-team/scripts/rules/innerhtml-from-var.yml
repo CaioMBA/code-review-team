@@ -1,0 +1,61 @@
+id: innerhtml-from-var
+language: JavaScript
+severity: warning
+message: innerHTML set from a non-literal value; use textContent or sanitize it (XSS).
+rule:
+  any:
+    - pattern: $EL.innerHTML = $VALUE
+    - pattern: $EL.innerHTML += $VALUE
+    - pattern: $EL.outerHTML = $VALUE
+constraints:
+  VALUE:
+    not:
+      any:
+        - kind: string
+        - all:
+            - kind: template_string
+            - not:
+                has:
+                  kind: template_substitution
+
+---
+id: innerhtml-from-var
+language: TypeScript
+severity: warning
+message: innerHTML set from a non-literal value; use textContent or sanitize it (XSS).
+rule:
+  any:
+    - pattern: $EL.innerHTML = $VALUE
+    - pattern: $EL.innerHTML += $VALUE
+    - pattern: $EL.outerHTML = $VALUE
+constraints:
+  VALUE:
+    not:
+      any:
+        - kind: string
+        - all:
+            - kind: template_string
+            - not:
+                has:
+                  kind: template_substitution
+
+---
+id: innerhtml-from-var
+language: Tsx
+severity: warning
+message: innerHTML set from a non-literal value; use textContent or sanitize it (XSS).
+rule:
+  any:
+    - pattern: $EL.innerHTML = $VALUE
+    - pattern: $EL.innerHTML += $VALUE
+    - pattern: $EL.outerHTML = $VALUE
+constraints:
+  VALUE:
+    not:
+      any:
+        - kind: string
+        - all:
+            - kind: template_string
+            - not:
+                has:
+                  kind: template_substitution

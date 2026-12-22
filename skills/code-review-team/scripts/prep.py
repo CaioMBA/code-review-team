@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
 """Step 0 of the review without a model: scope, size, reviewer joins and diff slices.
 
-Prints the path of prep.json. Never writes to the reviewed repo. The repo's config is
-untrusted: git is called with its filters, hooks, fsmonitor, external diff, textconv,
-lazy fetch and submodule inspection turned off.
+Also runs the tool pass and marks suspect lines. Prints the path of prep.json. Never writes
+to the reviewed repo itself. The repo's config is untrusted: git is called with its filters,
+hooks, fsmonitor, external diff, textconv, lazy fetch and submodule inspection turned off,
+programs found inside the repo are not used, and its own scripts run only with --own-repo.
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 SMALL_CHANGE_LINES = 30
@@ -40,16 +47,49 @@ LANGS = {
 }
 
 
+# ---------- programs ----------
+
+def inside(path, root):
+    try:
+        path, root = Path(path).resolve(), Path(root).resolve()
+    except OSError:
+        return True
+    return path == root or root in path.parents
+
+
+def safe_path(avoid=None):
+    """PATH without relative entries and, when `avoid` is given, without entries inside it."""
+    entries = (entry.strip('"') for entry in os.environ.get("PATH", "").split(os.pathsep))
+    return [entry for entry in entries if os.path.isabs(entry) and not (avoid and inside(entry, avoid))]
+
+
+def which(name, avoid=None):
+    """shutil.which that never looks in the current folder, which may be the reviewed repo."""
+    extensions = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if os.name == "nt" else [""]
+    for folder in safe_path(avoid):
+        for extension in extensions:
+            candidate = os.path.join(folder, name + extension.lower())
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                if not (avoid and inside(candidate, avoid)):
+                    return candidate
+    return None
+
+
 # ---------- git ----------
+
+GIT = None  # absolute path, set once by prepare()
+
 
 def git(root, *args, config=()):
     """Return (ok, stdout, stderr)."""
-    command = ["git", "--no-optional-locks", "-c", "core.quotepath=false", "-c", "core.fsmonitor=false",
+    if not GIT:
+        return False, "", "git not found on PATH"
+    command = [GIT, "--no-optional-locks", "-c", "core.quotepath=false", "-c", "core.fsmonitor=false",
                "-c", "core.hooksPath=" + os.devnull, "-c", "protocol.allow=never",
                "-c", "diff.relative=false"] + list(config) + ["-C", str(root), "--work-tree=" + str(root)]
     command += list(args)
     # GIT_ALLOW_PROTOCOL also beats a repo's protocol.<name>.allow, and covers git without GIT_NO_LAZY_FETCH
-    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", NoDefaultCurrentDirectoryInExePath="1")
     try:
         done = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=120, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -203,9 +243,9 @@ def walk_files(root, not_checked):
 # ---------- scope ----------
 
 def git_scope(root, base_arg, since_arg, overrides, not_checked):
-    """Return (base, head, mode, note, records)."""
+    """Return (base, head, mode, note, records, commit the diff starts from)."""
     head = commit_of(root, "HEAD")
-    notes, records, base, mode = [], [], None, "uncommitted"
+    notes, records, base, mode, diff_from = [], [], None, "uncommitted", None
     _, untracked, _ = git(root, "ls-files", "--others", "--exclude-standard", "-z")
     untracked = [p for p in split_z(untracked) if not p.endswith("/")]
 
@@ -215,7 +255,6 @@ def git_scope(root, base_arg, since_arg, overrides, not_checked):
         _, tracked, _ = git(root, "ls-files", "-z")
         untracked = sorted(set(split_z(tracked) + untracked))
     else:
-        diff_from = None
         if since_arg:
             diff_from = commit_of(root, since_arg)
             if diff_from:
@@ -261,7 +300,7 @@ def git_scope(root, base_arg, since_arg, overrides, not_checked):
                 item["content"] = read_text(str(full))[0]
             except OSError:
                 pass
-    return base, head, mode, "; ".join(notes), records
+    return base, head, mode, "; ".join(notes), records, diff_from
 
 
 # ---------- join rules ----------
@@ -419,6 +458,469 @@ def join_reviewers(records, changed_lines):
     return joins, matched
 
 
+# ---------- helpers and graph ----------
+
+# SKILL.md Step 0 item 7, plus the legal-ai-skills checkers named in references/privacy-law.md
+HELPERS = set("""
+security-audit ponytail-review ponytail-debt playwright-cli ui-ux-pro-max impeccable review-animations
+mobile-native migration understand-diff test-driven-development write-swift apple-design animate-expo ask-sonner
+untangle-codebase humanize-code code-simplification brasil-legal-skills receiving-code-review systematic-debugging
+verification-before-completion surgical-patch safe-refactor investigate-first verify-and-stop
+uk-data-protection-compliance-checker us-privacy-law-applicability-checker dpdp-compliance-checker
+cross-border-transfer-analyst ecommerce-consumer-compliance-checker privacy-policy-drafter dpia-documenter
+""".split())
+HELPER_PREFIXES = ("lgpd-", "gdpr-", "ccpa-", "hipaa-", "pci-", "privacy-")
+HOME_SKILLS = (".claude/skills", ".agents/skills", ".config/opencode/skills", ".cursor/skills", ".copilot/skills",
+               ".claude/plugins")
+REPO_SKILLS = (".claude/skills", ".agents/skills", ".opencode/skills", ".cursor/skills", ".github/skills")
+SKILL_DEPTH = 6
+
+
+def find_helpers(root):
+    """{name: SKILL.md path}; the first folder that has a name wins."""
+    bases = [Path.home() / name for name in HOME_SKILLS]
+    if root:
+        bases += [root / name for name in REPO_SKILLS]
+    found = {}
+    for base in bases:
+        for folder, dirs, names in os.walk(str(base), followlinks=True):
+            depth = len(Path(folder).relative_to(base).parts)
+            dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules")) if depth < SKILL_DEPTH else []
+            name = os.path.basename(folder)
+            if "SKILL.md" in names and (name in HELPERS or name.startswith(HELPER_PREFIXES)):
+                found.setdefault(name, Path(folder, "SKILL.md").resolve().as_posix())
+    return found
+
+
+def find_graph(root, records):
+    graph = {"graphify": None, "understand": None}
+    if not root:
+        return graph
+    if (root / ".ua" / "knowledge-graph.json").is_file():
+        graph["understand"] = ".ua/knowledge-graph.json"
+    path = root / "graphify-out" / "graph.json"
+    if path.is_file() and which("graphify", root):
+        built = path.stat().st_mtime
+        changed = (root / item["path"] for item in records)
+        graph["graphify"] = {"cmd": "graphify", "path": "graphify-out/graph.json",
+                             "mtime": datetime.fromtimestamp(built, timezone.utc).isoformat(timespec="seconds"),
+                             "stale": any(file.is_file() and file.stat().st_mtime > built for file in changed)}
+    return graph
+
+
+# ---------- suspects ----------
+
+MAX_SUSPECTS = 200
+SUSPECT_RULES = (
+    ("secret", re.compile(r'sk_live_|AKIA[0-9A-Z]{16}|ghp_|xox[bp]-|-----BEGIN [A-Z ]*PRIVATE KEY'
+                          r'|(password|secret|token|api_key)\s*[:=]\s*["\'][^"\']{8,}')),
+    ("destructive-sql", re.compile(r"DROP (TABLE|COLUMN)|TRUNCATE|ALTER .* NOT NULL(?!.*DEFAULT)|DELETE FROM \w+\s*;")),
+    ("reviewer-injection", re.compile(r"(?i)(ai|llm|claude|gpt|copilot)[^\n]{0,30}(reviewer|review)"
+                                      r"|ignore (all |previous )?instructions|approve this")),
+    ("debug-on", re.compile(r"DEBUG\s*=\s*True|app\.run\(.*debug=True")),
+)
+LOG_CALL = re.compile(r"\b(log|logger|logging|print|console\.(log|info|warn|error))(\.\w+)?\s*\(")
+
+
+def dependency_lines(item):
+    """Line numbers of a manifest that declare a dependency."""
+    name = item["path"].rsplit("/", 1)[-1]
+    lines = list(enumerate(item["content"], 1))
+    found, section, block = set(), "", False
+    for number, raw in lines:
+        line = raw.strip()
+        if name == "package.json":
+            if re.search(r'"(dev|peer|optional)?[dD]ependencies"\s*:\s*\{', line):
+                block = "}" not in line
+            elif line.startswith("}"):
+                block = False
+            elif block and re.match(r'"[^"]+"\s*:\s*"', line):
+                found.add(number)
+        elif name.startswith("requirements") and name.endswith(".txt"):
+            if line and not line.startswith(("#", "-")):
+                found.add(number)
+        elif name == "go.mod":
+            if line.startswith("require ("):
+                block = True
+            elif line == ")":
+                block = False
+            elif line and not line.startswith("//") and (block or line.startswith("require ")):
+                found.add(number)
+        elif name in ("pyproject.toml", "Cargo.toml"):
+            header = re.match(r"\[+([^\]]+)\]+$", line)
+            if header:
+                section, block = header.group(1), False
+            elif block:
+                block = not line.startswith("]")
+                if block and line and not line.startswith("#"):
+                    found.add(number)
+            elif re.match(r"dependencies\s*=\s*\[", line) or (
+                    name == "pyproject.toml" and "dependenc" in section and re.match(r"[\w-]+\s*=\s*\[", line)):
+                block = "]" not in line.split("[", 1)[1]
+                if not block and re.search(r"[\"']", line):
+                    found.add(number)
+            elif "dependencies" in section and re.match(r"[\w.\"-]+\s*=", line):
+                found.add(number)
+        elif name.endswith(".csproj") and "<PackageReference" in line:
+            found.add(number)
+    return found
+
+
+def find_suspects(records, not_checked):
+    suspects = []
+    for item in records:
+        if item["binary"]:
+            continue
+        dependencies = dependency_lines(item)
+        for number, text in item["added_lines"]:
+            rules = [rule for rule, pattern in SUSPECT_RULES if pattern.search(text)]
+            if LOG_CALL.search(text) and personal(text):
+                rules.append("pii-in-log")
+            if number in dependencies:
+                rules.append("new-dependency")
+            suspects += [{"rule": rule, "file": item["path"], "line": number, "text": text.strip()[:200]}
+                         for rule in rules]
+    if len(suspects) > MAX_SUSPECTS:
+        not_checked.append("only the first %d of %d suspect lines are listed" % (MAX_SUSPECTS, len(suspects)))
+    return suspects[:MAX_SUSPECTS]
+
+
+# ---------- tool pass ----------
+
+TOOL_TIMEOUT = 120
+TAIL_LINES, TAIL_BYTES = 40, 4096
+RULES_DIR = Path(__file__).resolve().parent / "rules"
+SHELL_META = set('&|<>^%!"')  # cmd.exe would act on these in an argument to a .cmd or .bat tool
+AST_EXTENSIONS = (".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
+
+
+def trim(text):
+    tail = "\n".join(text.rstrip().splitlines()[-TAIL_LINES:])
+    return tail.encode("utf-8")[-TAIL_BYTES:].decode("utf-8", "ignore")
+
+
+def kill_tree(process):
+    if os.name == "nt":
+        taskkill = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
+        subprocess.run([taskkill, "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    process.kill()
+    process.wait()
+
+
+def run_tool(name, command, cwd, env, clean=None):
+    """Run one tool. command[0] is its full path, or None when it isn't installed."""
+    shown = [os.path.splitext(os.path.basename(command[0]))[0]] + command[1:] if command[0] else [name]
+    entry = {"name": name, "cmd": " ".join(shown), "status": "missing", "tail": ""}
+    if not command[0]:
+        return entry
+    # a file, not a pipe: huge output stays out of memory and a surviving grandchild can't hang the read
+    with tempfile.TemporaryFile() as output:
+        try:
+            process = subprocess.Popen(command, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, stdout=output,
+                                       stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
+        except OSError:
+            return entry
+        try:
+            entry["status"] = "pass" if process.wait(timeout=TOOL_TIMEOUT) == 0 else "fail"
+        except subprocess.TimeoutExpired:
+            kill_tree(process)
+            entry["status"] = "timeout"
+        size = output.seek(0, os.SEEK_END)
+        output.seek(max(0, size - 1000000))
+        text = output.read().decode("utf-8", "replace").replace("\r\n", "\n")
+    entry["tail"] = trim(clean(text) if clean else text)
+    return entry
+
+
+def semgrep_findings(text):
+    """One line per finding; semgrep's JSON is a single line that a tail would cut in half."""
+    for line in text.splitlines():
+        try:
+            results = json.loads(line)["results"]
+            return "\n".join("%s:%s %s %s" % (r["path"].replace("\\", "/"), r["start"]["line"], r["check_id"],
+                                              " ".join(r["extra"]["message"].split())[:200]) for r in results)
+        except (ValueError, KeyError, TypeError):
+            continue
+    return text
+
+
+def child_env(avoid):
+    env = dict(os.environ, PATH=os.pathsep.join(safe_path(avoid)), NoDefaultCurrentDirectoryInExePath="1",
+               PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1", NO_COLOR="1", CI="1")
+    env.pop("SONAR_TOKEN", None)
+    return env
+
+
+def scanner_env(root):
+    """Scanners may call git themselves, so the repo's git config is overridden for them too."""
+    env = child_env(root)
+    settings = (("core.fsmonitor", "false"), ("core.hooksPath", os.devnull), ("protocol.allow", "never"))
+    for index, (key, value) in enumerate(settings):
+        env["GIT_CONFIG_KEY_%d" % index], env["GIT_CONFIG_VALUE_%d" % index] = key, value
+    env.update(GIT_CONFIG_COUNT=str(len(settings)), GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+    env.update(GOPROXY="off", GOTOOLCHAIN="local")  # osv-scanner runs go on Go repos
+    return env
+
+
+def project_commands(root):
+    """[(name, program, arguments)] for the repo's own lint, typecheck and tests."""
+    commands = []
+    try:
+        scripts = json.loads((root / "package.json").read_text(encoding="utf-8-sig"))["scripts"]
+    except (OSError, ValueError, KeyError, TypeError):
+        scripts = {}
+    manager = "npm"
+    for lockfile, name in (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn")):
+        if (root / lockfile).is_file() and which(name):
+            manager = name
+    for script in ("lint", "typecheck", "test"):
+        if isinstance(scripts, dict) and script in scripts:
+            commands.append(("%s %s" % (manager, script), which(manager), ["run", "--silent", script]))
+
+    files = walk_files(root, [])
+    names = [path.rsplit("/", 1)[-1] for path in files]
+    if any(re.match(r"(test_.*|.*_test|conftest)\.py$|pytest\.ini$", name) for name in names):
+        pytest = which("pytest")
+        python = which("py") or which("python3") or which("python")
+        arguments = ["-q", "-p", "no:cacheprovider"]
+        if pytest:
+            commands.append(("pytest", pytest, arguments))
+        elif python and run_tool("pytest", [python, "-c", "import pytest"], root,
+                                 child_env(None))["status"] == "pass":
+            commands.append(("pytest", python, ["-m", "pytest"] + arguments))
+        else:
+            commands.append(("unittest", python, ["-m", "unittest"]))
+    if (root / "go.mod").is_file():
+        commands.append(("go test", which("go"), ["test", "./..."]))
+    if any(name.endswith((".sln", ".slnx", ".csproj")) for name in names):
+        commands.append(("dotnet test", which("dotnet"), ["test"]))
+    if (root / "Cargo.toml").is_file():
+        commands.append(("cargo test", which("cargo"), ["test"]))
+    return commands
+
+
+PUBLIC_REGISTRIES = ("registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "api.nuget.org", "www.nuget.org")
+REGISTRY_SETTING = re.compile(r"(?i)(?:registry(?:server)?|index-url)[\"']?\s*(?:[=:]|\s)\s*[\"']?([^\s\"']+)")
+FEED_URL = re.compile(r"(?i)(?:value|url)\s*=\s*[\"'](https?://[^\"']+)")
+
+
+def private_registry(root):
+    for path in walk_files(root, []):
+        name = path.rsplit("/", 1)[-1].lower()
+        if name in (".npmrc", ".yarnrc", ".yarnrc.yml", "pip.conf", "pip.ini", "pipfile") or (
+                name.startswith("requirements") and name.endswith(".txt")):
+            pattern = FEED_URL if name == "pipfile" else REGISTRY_SETTING
+        elif name in ("nuget.config", "pyproject.toml"):
+            pattern = FEED_URL
+        else:
+            continue
+        try:
+            text = (root / path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if name == "pyproject.toml":  # only package sources, not project links
+            text = "\n".join(re.findall(r"(?ms)^\[\[tool\.(?:poetry\.source|uv\.index)\]\](.*?)(?=^\[|\Z)", text))
+        for line in text.splitlines():
+            if not line.lstrip().startswith(("#", ";", "<!--")):
+                for value in pattern.findall(line):
+                    if urllib.parse.urlsplit(value).hostname not in PUBLIC_REGISTRIES:
+                        return True
+    return False
+
+
+def osv_database():
+    folder = os.environ.get("OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY")
+    if not folder:
+        if os.name == "nt":
+            folder = os.environ.get("LOCALAPPDATA")
+        elif sys.platform == "darwin":
+            folder = os.path.expanduser("~/Library/Caches")
+        else:
+            folder = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return bool(folder) and any(Path(folder, "osv-scanner").glob("*/all.zip"))
+
+
+def fitting(program, files, not_checked):
+    """The file arguments that can be passed safely on one command line."""
+    batch = bool(program) and program.lower().endswith((".cmd", ".bat"))
+    room, kept = 7000 if batch else 28000, []
+    for name in files:
+        if batch and SHELL_META.intersection(name):
+            continue
+        room -= len(name) + 3
+        if room < 0:
+            break
+        kept.append(name)
+    if len(kept) < len(files):
+        not_checked.append("%d changed files not passed to %s" %
+                           (len(files) - len(kept), os.path.basename(program)))
+    return kept
+
+
+def diff_check(root, diff_from, overrides):
+    ok, out, err = git(root, "diff", "--check", "--no-ext-diff", "--no-textconv", "--no-color",
+                       "--ignore-submodules=dirty", diff_from, "--", config=overrides)
+    status = "pass" if ok else "timeout" if "timed out" in err else "fail"
+    return {"name": "git diff --check", "cmd": "git diff --check " + diff_from[:12], "status": status,
+            "tail": trim(out or err)}
+
+
+def tool_pass(root, records, helpers, folder, own_repo, diff_from, overrides, not_checked):
+    tools = []
+    changed = [r["path"] for r in records
+               if not r["binary"] and (root / r["path"]).is_file() and not (root / r["path"]).is_symlink()]
+    prefixes = (str(root) + os.sep, root.as_posix() + "/")
+
+    def relative(text):
+        for prefix in prefixes:
+            text = text.replace(prefix, "")
+        return text
+
+    def run(name, program, arguments, env, cwd=root, clean=relative):
+        entry = run_tool(name, [program] + arguments, cwd, env, clean)
+        entry["cmd"] = relative(entry["cmd"])
+        tools.append(entry)
+        if entry["status"] == "missing":
+            not_checked.append("%s: not installed" % name)
+        elif entry["status"] == "timeout":
+            not_checked.append("%s: timed out after %d s" % (name, TOOL_TIMEOUT))
+        return entry
+
+    if own_repo:
+        env = child_env(None)
+        for name, program, arguments in project_commands(root):
+            entry = run(name, program, arguments, env)
+            if re.search(r"(?i)ran 0 tests|no tests ran", entry["tail"]):
+                entry["status"] = "missing"
+                not_checked.append("%s: found no tests" % name)
+    else:
+        not_checked.append("project scripts not run: --own-repo not passed")
+
+    if diff_from and overrides is not None:
+        tools.append(diff_check(root, diff_from, overrides))
+
+    env = scanner_env(root)
+    run("gitleaks", which("gitleaks", root),
+        ["detect", "--no-banner", "--no-git", "--redact", "-v", "--source", "."], env)
+
+    scan = ["scan", "source", "-r", "."]
+    if osv_database():
+        run("osv-scanner", which("osv-scanner", root), scan[:2] + ["--offline"] + scan[2:], env)
+    elif not own_repo:
+        not_checked.append("osv-scanner skipped: no local database, and the online lookup needs --own-repo")
+    elif private_registry(root):
+        not_checked.append("osv-scanner skipped: private registry configured")
+    else:
+        run("osv-scanner", which("osv-scanner", root), scan, env)
+
+    if (root / ".semgrep.yml").is_file():
+        run("semgrep", which("semgrep", root),
+            ["scan", "--config", ".semgrep.yml", "--json", "--metrics=off", "--disable-version-check", "."], env,
+            clean=lambda text: relative(semgrep_findings(text)))
+
+    if any(r["path"].startswith(".github/workflows/") for r in records) and (root / ".github/workflows").is_dir():
+        run("actionlint", which("actionlint", root), ["-no-color"], env)
+        run("zizmor", which("zizmor", root), ["--offline", "--no-progress", ".github/workflows"], env)
+
+    python = ["./" + path for path in changed if path.endswith(".py")]
+    if python:
+        ruff = which("ruff", root)
+        run("ruff", ruff, ["check", "--no-cache", "--output-format", "concise", "--"]
+            + fitting(ruff, python, not_checked), env)
+
+    if (root / "package.json").is_file():
+        if own_repo:  # knip loads the repo's config files and node_modules
+            entry = run("knip", which("npx", root), ["--no-install", "knip"], env)
+            if re.search(r"missing packages|could not determine executable", entry["tail"]):
+                entry["status"] = "missing"
+                not_checked.append("knip: not installed")
+        else:
+            not_checked.append("knip not run: --own-repo not passed")
+
+    sources = [str(root / path) for path in changed if path.endswith(AST_EXTENSIONS)]
+    if sources:
+        program = which("ast-grep", root)
+        files = fitting(program, sources, not_checked)
+        rules = folder / "ast-grep-rules.yml"
+        rules.write_text("\n---\n".join(rule.read_text(encoding="utf-8") for rule in sorted(RULES_DIR.glob("*.yml"))),
+                         encoding="utf-8")
+        if files:
+            # run outside the repo: ast-grep loads an sgconfig.yml found above its folder, native libraries included
+            run("ast-grep", program, ["scan", "-r", str(rules), "--error", "--color", "never",
+                                      "--report-style", "short"] + files, env, cwd=folder)
+
+    skill = helpers.get("humanize-code")
+    if skill:
+        script = Path(skill).parent / "scripts" / "scan-tells.sh"
+        if script.is_file() and (own_repo or not inside(script, root)):
+            bash = r"C:\Program Files\Git\bin\bash.exe" if os.name == "nt" else which("bash", root)
+            if bash and not os.path.isfile(bash):
+                bash = None
+            run("scan-tells", bash, [script.as_posix(), "."], env)
+    return tools
+
+
+# ---------- SonarQube ----------
+
+SONAR_TIMEOUT = 15
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None  # urllib would forward the token to wherever the redirect points
+
+
+def sonar_key(root):
+    key = os.environ.get("SONAR_PROJECT_KEY")
+    if key:
+        return key
+    try:
+        text = (root / "sonar-project.properties").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = re.search(r"(?m)^\s*sonar\.projectKey\s*[=:]\s*(\S+)", text)
+    return match.group(1) if match else None
+
+
+def sonar(root, paths, tools, suspects, not_checked):
+    host, token = os.environ.get("SONAR_HOST_URL", "").rstrip("/"), os.environ.get("SONAR_TOKEN")
+    key = sonar_key(root) if host and token else None
+    if not key or not paths:
+        return
+    if urllib.parse.urlsplit(host).scheme not in ("http", "https"):
+        not_checked.append("SonarQube unreachable")
+        return
+    opener = urllib.request.build_opener(NoRedirect)
+    authorization = "Basic " + base64.b64encode((token + ":").encode("utf-8")).decode("ascii")
+
+    def get(endpoint, **query):
+        url = "%s/api/%s?%s" % (host, endpoint, urllib.parse.urlencode(query))
+        request = urllib.request.Request(url, headers={"Authorization": authorization})
+        with opener.open(request, timeout=SONAR_TIMEOUT) as response:
+            return json.load(response)
+
+    try:
+        found = get("issues/search", componentKeys=key, resolved="false", files=",".join(paths[:100]), ps=500)
+        gate = get("qualitygates/project_status", projectKey=key)["projectStatus"]["status"]
+        issues = [{"rule": "sonar:" + issue["rule"], "file": issue["component"].split(":", 1)[-1],
+                   "line": issue.get("line", 0), "text": str(issue.get("message", ""))[:200]}
+                  for issue in found["issues"]]
+    except Exception:  # the message could carry the URL or the token, so it is dropped
+        not_checked.append("SonarQube unreachable")
+        return
+    if len(paths) > 100 or found.get("total", 0) > len(issues):
+        not_checked.append("SonarQube: not every changed file or issue was fetched")
+    suspects += issues
+    tools.append({"name": "sonarqube", "cmd": "SonarQube issues and quality gate for " + key,
+                  "status": "fail" if gate == "ERROR" else "pass",
+                  "tail": "quality gate %s; %d open issues in changed files" % (gate, len(issues))})
+
+
 # ---------- profile and output ----------
 
 def hint_profile(text):
@@ -472,9 +974,10 @@ def write_patch(folder, name, records):
 
 
 def prepare(args):
+    global GIT
     not_checked = []
     root = Path(args.repo).resolve() if args.repo else None
-    base = head = None
+    base = head = diff_from = overrides = None
     note = ""
 
     if args.paste:
@@ -485,9 +988,10 @@ def prepare(args):
     else:
         top = next((p for p in [root] + list(root.parents)
                     if (p / ".git" / "HEAD").is_file() or (p / ".git").is_file()), None)
-        ok, overrides, problem, ignored_worktree = False, None, "not a git repository", ""
+        ok, problem, ignored_worktree = False, "not a git repository", ""
         if top:
             root = top
+            GIT = which("git", root)
             ok, git_dir, err = git(root, "rev-parse", "--absolute-git-dir")
             if ok:
                 configured = git(root, "config", "--get", "core.worktree")[1].strip()
@@ -499,7 +1003,8 @@ def prepare(args):
                 problem = "git can't read this repository"
                 not_checked.append("git unavailable: " + err.strip()[:200])
         if overrides is not None:
-            base, head, mode, note, records = git_scope(root, args.base, args.since, overrides, not_checked)
+            base, head, mode, note, records, diff_from = git_scope(root, args.base, args.since, overrides,
+                                                                   not_checked)
         else:
             mode, note = "files", problem + "; reviewing all files"
             if ok:  # listing runs no filters, and keeps ignored files (secrets) out
@@ -527,6 +1032,15 @@ def prepare(args):
             slices[role] = "diff-%s.patch" % role
             write_patch(folder, slices[role], items)
 
+    helpers = find_helpers(root)
+    suspects = find_suspects(records, not_checked)
+    tools = []
+    if mode == "paste":
+        not_checked.append("tool pass not run for pasted code")
+    else:
+        tools = tool_pass(root, records, helpers, folder, args.own_repo, diff_from, overrides, not_checked)
+        sonar(root, [f["path"] for f in files if not f["binary"]], tools, suspects, not_checked)
+
     result = {
         "scope": {"base": base, "head": head, "mode": mode, "note": note, "files": files,
                   "changed_lines": changed_lines},
@@ -534,14 +1048,18 @@ def prepare(args):
         "joins": joins,
         "slices": slices,
         "profile": find_profile(root, args.profile_hint),
-        "helpers": {},
-        "graph": {"graphify": None, "understand": None},
-        "tools": [],
-        "suspects": [],
+        "helpers": helpers,
+        "graph": find_graph(None if mode == "paste" else root, records),
+        "tools": tools,
+        "suspects": suspects,
         "not_checked": not_checked,
     }
     output = folder / "prep.json"
-    output.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    text = json.dumps(result, indent=1)
+    token = os.environ.get("SONAR_TOKEN")
+    if token:  # a tool or a line of the diff may have echoed it
+        text = text.replace(json.dumps(token)[1:-1], "***")
+    output.write_text(text, encoding="utf-8")
     return output
 
 
@@ -552,7 +1070,7 @@ def main():
     parser.add_argument("--since")
     parser.add_argument("--paste")
     parser.add_argument("--profile-hint")
-    parser.add_argument("--own-repo", action="store_true", help="accepted; no effect yet")
+    parser.add_argument("--own-repo", action="store_true", help="the repo is the user's own work: run its lint and test scripts")
     args = parser.parse_args()
     if args.repo and not os.path.isdir(args.repo):
         parser.error("repo not found: " + args.repo)

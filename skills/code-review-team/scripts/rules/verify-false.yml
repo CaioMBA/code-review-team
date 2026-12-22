@@ -1,0 +1,36 @@
+id: verify-false
+language: Python
+severity: warning
+message: TLS certificate verification is off.
+rule:
+  kind: keyword_argument
+  regex: ^verify\s*=\s*False$
+  inside:
+    kind: argument_list
+
+---
+id: verify-false
+language: JavaScript
+severity: warning
+message: TLS certificate verification is off.
+rule:
+  kind: pair
+  regex: ^["']?rejectUnauthorized["']?\s*:\s*false$
+
+---
+id: verify-false
+language: TypeScript
+severity: warning
+message: TLS certificate verification is off.
+rule:
+  kind: pair
+  regex: ^["']?rejectUnauthorized["']?\s*:\s*false$
+
+---
+id: verify-false
+language: Tsx
+severity: warning
+message: TLS certificate verification is off.
+rule:
+  kind: pair
+  regex: ^["']?rejectUnauthorized["']?\s*:\s*false$
