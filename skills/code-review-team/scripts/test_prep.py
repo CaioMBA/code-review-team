@@ -386,6 +386,55 @@ class PrepTest(unittest.TestCase):
         self.assertLessEqual({"data_deploy", "privacy_law", "supply_chain", "structure"}, joins)
         self.assertEqual(len(joins - set(prep.UNCAPPED)), 4)
 
+    def test_fix_round_is_not_capped(self):
+        ref = self.round_one({"z.py": "x = 1\n"}, findings={"senior": []})
+        for name, text in self.FIVE.items():
+            self.write(name, text)
+        data = self.round_two(ref)
+        self.assertIsNone(data["full"])
+        self.assertEqual(data["left_out_by_cap"], [])
+        self.assertLessEqual({"ui", "visual", "ai_code", "game_mod", "performance"}, self.rerun(data))
+
+    def test_live_check_findings_re_run_it(self):
+        finding = "HIGH | new | a.py:1 | blank screen | c | f"
+        ref = self.round_one({"a.py": "x = 1\n"}, findings={"live_check": [finding]})
+        self.write("a.py", "x = 2\n")
+        data = self.round_two(ref)
+        self.assertIn("live_check", self.rerun(data))
+        self.assertEqual(data["slices"]["live_check"], "diff-fix.patch")
+
+    def test_supply_chain_cases(self):
+        rule = lambda path, binary=False, added=(), skipped=None: prep.supply_rule(
+            dict(prep.record(path, binary=binary, added=added), skipped=skipped))
+        self.assertEqual(rule("bun.lockb", binary=True), "lockfile")
+        for path in ("tool", "a.zip", "a.tgz", "setup.msi", "app.apk", "x.dll"):
+            self.assertEqual(rule(path, binary=True), "committed binary", path)
+        for path in ("a.png", "f.woff2", "v.mp4", "s.wav", "d.pdf"):
+            self.assertIsNone(rule(path, binary=True), path)
+        for path in ("v.js", "v.mjs", "v.cjs"):
+            self.assertEqual(rule(path, skipped="file too large to analyse: " + path), "minified bundle")
+        self.assertEqual(rule("v.js", added=[(n, "x" * 1000) for n in range(1100)]), "minified bundle")
+        self.assertIsNone(rule("big.py", skipped="file too large to analyse: big.py"))
+
+    def test_ai_code_dotnet_and_python_mcp(self):
+        data, joins = self.joined({"A.cs": "using ModelContextProtocol.Server;\n",
+                                   "s.py": "from mcp.server import Server\n"})
+        self.assertIn("ai_code", joins)
+        for name in ("A.cs", "s.py"):
+            self.assertIn(name, self.slice(data, "ai_code"))
+
+    def test_visual_sees_helpers_and_removed_classes(self):
+        data, _ = self.joined({"a.ts": "const c = cn('p-4')\n", "b.tsx": "<div />\n"},
+                              base={"b.tsx": '<div className="p-4" />\n'})
+        for name in ("a.ts", "b.tsx"):
+            self.assertIn(name, self.slice(data, "visual"))
+
+    def test_readme_with_only_styles_and_config_is_not_docs(self):
+        self.assertNotIn("docs", self.joined({"README.md": "a\n", "s.css": "a {}\n", "c.json": "{}\n"})[1])
+
+    def test_code_under_docs_is_not_docs(self):
+        self.assertNotIn("docs", self.joined({"docs/conf.py": "x = 1\n" * 50})[1])
+
     def test_live_check_never_joins(self):
         self.feature({"app.tsx": "// check it running, live check\n"})
         data = self.prep("--own-repo")

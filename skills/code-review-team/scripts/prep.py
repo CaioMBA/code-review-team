@@ -450,14 +450,17 @@ def privacy_rule(item):
 
 
 STYLE_PATH = re.compile(r"\.(css|scss|sass|less|styl)$|(^|/)tailwind\.config\.[^/]+$", re.I)
-STYLE_CODE = re.compile(r"\bclass(Name)?\s*=|\bstyle\s*=|<style\b|StyleSheet\.create")
+STYLE_CODE = re.compile(r"\bclass(Name)?\s*=|\bstyle\s*=|<style\b|StyleSheet\.create|\bsx=|\bstyled[.(]|"
+                        r"\b(cn|clsx|cva)\(")
 AI_PATH = re.compile(
     r"(^|/)(SKILL|AGENTS|CLAUDE)\.md$|(^|/)(copilot-instructions\.md|\.cursorrules|\.?mcp\.json|opencode\.jsonc?)$"
     r"|(^|/)\.(claude|opencode|cursor|github|agents)/(agents|commands|skills|rules|prompts|settings[^/]*\.json)(/|$)"
     r"|(^|/)(prompts|agents|skills)/.*\.(md|txt|ya?ml)$|\.(prompt|prompt\.md)$", re.I)
 AI_CODE = re.compile(
     r"\b(openai|anthropic|claude_agent_sdk|modelcontextprotocol|langchain\w*|llama_?index|litellm|ollama|"
-    r"generativeai|genai|FastMCP|McpServer|ai-sdk|generateText|streamText)\b|chat\.completions|messages\.create")
+    r"generativeai|genai|FastMCP|McpServer|ai-sdk|generateText|streamText|SemanticKernel)\b|chat\.completions|"
+    r"messages\.create|Microsoft\.Extensions\.AI|\b(from|import)\s+mcp\b|Anthropic\.SDK|"
+    r"\b(invoke_?model|converse)\w*\s*\(", re.I)
 DOC_PATH = re.compile(r"\.(md|mdx|rst)$|(^|/)docs/", re.I)
 README = re.compile(r"(^|/)readme(\.[^/]*)?$", re.I)
 GAME_PATH = re.compile(
@@ -471,7 +474,8 @@ LOCKFILE = re.compile(r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock
                       r"Gemfile\.lock)$")
 CI_PATH = re.compile(r"(^|/)(\.github/(workflows|actions)|\.circleci)/|(^|/)(action\.ya?ml|\.gitlab-ci\.yml|"
                      r"azure-pipelines\.yml|Jenkinsfile)$")
-ARTIFACT = re.compile(r"\.(exe|dll|so|dylib|jar|class|wasm|node|pyd|pyc|bin|nupkg|whl|a|lib|o)$", re.I)
+MEDIA = re.compile(r"\.(png|jpe?g|gif|webp|avif|heic|bmp|tiff?|ico|icns|psd|svg|woff2?|ttf|otf|eot|pdf|"
+                   r"mp3|mp4|m4a|aac|wav|ogg|flac|mov|avi|webm|mkv)$", re.I)
 MINIFIED = re.compile(r"\.(min|bundle)\.(js|mjs|cjs|css)$", re.I)
 
 
@@ -479,7 +483,8 @@ def visual_rule(item):
     if STYLE_PATH.search(item["path"]):
         return "styling file"
     markup = UI_PATH.search(item["path"]) or item["lang"] in ("javascript", "typescript")
-    if markup and any(STYLE_CODE.search(text) for _, text in item["added_lines"]):
+    removed = [line[1:] for line in item["patch"].split("\n") if line.startswith("-") and not line.startswith("--- ")]
+    if markup and any(STYLE_CODE.search(text) for text in [text for _, text in item["added_lines"]] + removed):
         return "classes or style props changed"
     return None
 
@@ -493,7 +498,10 @@ def ai_rule(item):
 
 
 def docs_rule(item):
-    return "documentation" if DOC_PATH.search(item["path"]) else None
+    if not DOC_PATH.search(item["path"]):
+        return None
+    code_in_docs = item["lang"] not in NOT_A_LANGUAGE  # docs/conf.py is code, not prose
+    return None if code_in_docs else "documentation"
 
 
 def game_rule(item):
@@ -509,14 +517,15 @@ def game_rule(item):
 
 def supply_rule(item):
     path = item["path"]
-    if item["binary"]:
-        return "committed binary" if ARTIFACT.search(path) else None
     if LOCKFILE.search(path):
         return "lockfile"
+    if item["binary"]:
+        return None if MEDIA.search(path) else "committed binary"
     if CI_PATH.search(path):
         return "CI workflow"
-    if MINIFIED.search(path) or (item["lang"] == "javascript"
-                                 and any(len(text) > 5000 for _, text in item["added_lines"])):
+    lengths = [len(text) for _, text in item["added_lines"]]
+    oversized = (item["skipped"] or "").startswith("file too large") or sum(lengths) > MAX_FILE_BYTES
+    if MINIFIED.search(path) or (item["lang"] == "javascript" and (oversized or max(lengths, default=0) > 5000)):
         return "minified bundle"
     if dependency_lines(item) & {number for number, _ in item["added_lines"]}:
         return "new dependency"
@@ -535,7 +544,7 @@ FILE_RULES = {
     "game_mod": game_rule,
     "supply_chain": supply_rule,
 }
-NOT_A_LANGUAGE = DOC_LANGS | {"", "json", "yaml", "toml", "xml"}
+NOT_A_LANGUAGE = DOC_LANGS | {"", "json", "yaml", "toml", "xml", "css", "scss", "less", "html"}
 
 
 def size(item):
@@ -560,7 +569,7 @@ def stack_hits(records, helpers):
     return [(item, why) for item in records if item["lang"] == main] if skills else []
 
 
-def join_reviewers(records, changed_lines, helpers):
+def join_reviewers(records, changed_lines, helpers, cap):
     """Return ({role: {join, why, lines}}, {role: records for its slice}, [roles cut by the cap])."""
     text = [item for item in records if not item["binary"]]
     hits = {}
@@ -569,7 +578,7 @@ def join_reviewers(records, changed_lines, helpers):
         hits[role] = [(item, why) for item, why in found if why]
     docs = [item for item, _ in hits["docs"]]
     readme_with_code = any(README.search(item["path"]) for item in docs) and any(
-        is_code(item) and item["lang"] and not DOC_PATH.search(item["path"]) for item in text)
+        item["lang"] not in NOT_A_LANGUAGE for item in text)
     if sum(map(size, docs)) <= DOCS_LINES and not readme_with_code:
         hits["docs"] = []
     hits["stack_expert"] = stack_hits(text, helpers)
@@ -589,7 +598,7 @@ def join_reviewers(records, changed_lines, helpers):
     ranked = sorted((role for role in EXTRA_ROLES if joins[role]["join"] and role not in UNCAPPED),
                     key=lambda role: -joins[role]["lines"])
     left_out = []
-    for role in ranked[MAX_EXTRAS:]:
+    for role in ranked[MAX_EXTRAS:] if cap else []:
         joins[role]["join"] = False
         joins[role]["why"] = "left out by the cap of %d extra reviewers: %s" % (MAX_EXTRAS, joins[role]["why"])
         matched[role] = []
@@ -1147,7 +1156,7 @@ def file_hash(path):
 def rerun_roles(joins, earlier, full):
     """earlier: the previous round's {role: [line]}. The join rules ran on the fix diff only."""
     result = {}
-    for role in ALWAYS + tuple(joins):
+    for role in dict.fromkeys(ALWAYS + tuple(joins) + tuple(earlier or ())):  # the lead may have added one
         area = joins.get(role, {"join": False})
         lines = (earlier or {}).get(role, [])
         why = (full or ("always re-runs" if role in RERUN_ALWAYS else "")
@@ -1289,7 +1298,7 @@ def prepare(args):
               "removed": r["removed"], "binary": r["binary"]} for r in records]
     changed_lines = sum(f["added"] + f["removed"] for f in files)
     helpers = find_helpers(root if args.own_repo else None)
-    joins, matched, left_out = join_reviewers(records, changed_lines, helpers)
+    joins, matched, left_out = join_reviewers(records, changed_lines, helpers, cap=not args.since)
 
     folder = run_folder(cache_parent(target, name))
     fix_round = {}
