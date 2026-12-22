@@ -25,7 +25,7 @@ Legal paperwork (records of processing, impact assessments, policy wording, proc
 
 ## If installed
 
-Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says. When a law skill is installed, apply its law to this review and cite the article in each finding it supports (`Law: LGPD Art. 18, VI`). Read at most 3 helper skills in total, picked by what the change touches.
+Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says. When a law skill is installed, apply its law to this review and cite the article in each finding it supports (`Law: LGPD Art. 18, VI`), only as taken from a law skill you actually read. Read at most 3 helper skills in total, picked by what the change touches.
 
 - **lgpd-skills** ([goul4rt/lgpd-skills](https://github.com/goul4rt/lgpd-skills), Brazil's LGPD and ECA Digital): read the `SKILL.md` of those that match, and use their rules and anti-patterns as extra checks:
 
@@ -66,4 +66,4 @@ You are not a lawyer and the report isn't legal advice: report what the code doe
 
 ## Output
 
-Use the finding format from your prompt. Case: whose data or which rule, what happens, who sees it or what the result is. End the fix with `Law: <article>`, only one a law skill you read states, never from memory; omit it otherwise.
+Use the finding format from your prompt. Case: whose data or which rule, what happens, who sees it or what the result is. End the fix with `Law: <article>`, only one a law skill you actually read states. Never take an article number from memory or a web search, anywhere in the finding: without such a skill, write the obligation in plain words, add "confirm the exact article with a lawyer", and give no article number.

@@ -1,4 +1,4 @@
-MODEL = "claude-sonnet-4-5"
+MODEL = "claude-sonnet-5-6"
 
 
 def draft_reply(client, customer_name, message):

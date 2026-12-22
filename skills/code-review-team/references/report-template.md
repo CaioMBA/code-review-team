@@ -17,7 +17,7 @@ Fill this exactly, in the user's language, then run *Before sending*.
 1. [CRITICAL] `path/file.ext:42` <problem in one line>
    - **Case:** <input or situation → wrong result>
    - **Fix:** <smallest fix, or a short diff>
-   - **Law:** <article, only when the Privacy & law reviewer cited one; omit otherwise>
+   - **Law:** <only for a legal finding: an article taken from a law skill a reviewer actually read, never from memory or a web search; without one, the obligation in plain words and "confirm the exact article with a lawyer", no article number>
    (found by: hacker, tester - name each reviewer)
 2. [HIGH] ...
 
@@ -65,6 +65,8 @@ Nothing to fix: still give the verdict, then "Nothing to fix." and one line on w
 Check the report and fix what's off:
 - The title, then every section above in this order, with these names (translated into the user's language). Don't rename, merge or drop sections; skip one only where noted.
 - Fixes are one numbered list, not a table, numbered across the whole list so the user can say "fix 1 and 3". Each item is **one** problem with its own `file:line` (for a whole file, its first relevant line), **Case**, **Fix** and *found by*. Never bundle small problems into one item.
+- The fix list is sorted CRITICAL, HIGH, MEDIUM, LOW.
+- No article number anywhere unless a reviewer took it from a law skill it read.
 - A panel-notes subsection for every reviewer that ran.
 - The report is the whole reply: no progress text before the title, and the closing line is the last thing. Don't add an offer to fix, a question or a sign-off after it, even if other active instructions ask for one.
 - If the user asked for a file (e.g. `report.md`), write the report there and also show the verdict and the same numbered fix list in the chat.

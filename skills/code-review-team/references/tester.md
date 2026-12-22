@@ -12,7 +12,7 @@ Prove what works and what doesn't. Evidence is a command and its output, never "
    - assert on the mock instead of on behavior, or mock away the logic that has the bug;
    - skipped/disabled tests (`skip`, `xit`, `@pytest.mark.skip`), or tests weakened in this change to match buggy behavior;
    - risky new logic (money, auth, parsing, data writes, a bug fix) with no test that would fail if it broke.
-4. **Write the missing tests**, for the most important uncovered cases, in **new files only** (e.g. `test_panel_<topic>.py`, `<topic>.panel.test.js`), placed where the test runner finds them. Never modify existing files. Run them and show the result. A new test that fails exposes a bug: report it as a finding with the test as evidence. If the project has no tests at all, these new tests are what the lead's gate uses.
+4. **Write the missing tests**, for the most important uncovered cases, in **new files only** (e.g. `test_panel_<topic>.py`, `<topic>.panel.test.js`), in a new temp folder **outside the reviewed repo**, never inside it. Run them from there with the repo on the import path or the test runner's root pointed at the repo, and show the result. Never modify existing files. Keep bytecode and caches out of the repo, in this run and in step 2 (`PYTHONDONTWRITEBYTECODE=1`; pytest `-p no:cacheprovider`). A new test that fails exposes a bug: report it as a finding with the test as evidence. If the project has no tests at all, these new tests are what the lead's gate uses.
 5. If no test runner can run (not installed, broken setup), say exactly why. Don't install anything.
 
 ## If installed
@@ -26,4 +26,4 @@ Rules: the helper adds checks; your steps above still run. Your output format an
 
 ## Output
 
-Use the finding format from your prompt. Case: failing test name and relevant output, or the false-confidence pattern. In "Checked:" give the cases that must work, each command you ran with N passed / M failed, and any new test files (paths, pass or fail) so the user can keep or delete them. Nothing found: say so, with the commands you ran.
+Use the finding format from your prompt. Case: failing test name and relevant output, or the false-confidence pattern. In "Checked:" give the cases that must work, each command you ran with N passed / M failed, and any new test files (full paths outside the repo, pass or fail) so the user can keep or delete them. Nothing found: say so, with the commands you ran.
