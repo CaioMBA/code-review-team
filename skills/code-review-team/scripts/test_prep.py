@@ -83,7 +83,7 @@ class PrepTest(unittest.TestCase):
         self.assertEqual(data["scope"]["changed_lines"], 4)
         self.assertEqual(data["scope"]["base"], "main")
         self.assertEqual(data["scope"]["files"][0]["lang"], "python")
-        for role in ("hacker", "senior", "tester"):
+        for role in ("hacker", "confused_user", "senior", "tester"):
             self.assertEqual(data["slices"][role], "diff-full.patch")
         self.assertEqual(set(data["joins"]), {"ui", "performance", "data_deploy", "privacy_law", "structure"})
         for key in ("helpers", "graph", "tools", "suspects", "not_checked", "profile"):
@@ -241,6 +241,111 @@ class PrepTest(unittest.TestCase):
         self.prep("--own-repo")
         self.assertEqual(self.git("status", "--porcelain"), before)
         self.assertEqual(sorted(str(p) for p in self.repo.rglob("*")), files)
+
+    def hostile_filter(self, git_dir, name="x"):
+        """Configure a clean filter that leaves a marker file if git ever runs it."""
+        marker = self.home / "filter-ran"
+        command = 'echo ran > "%s"; cat' % marker.as_posix()
+        with open(git_dir / "config", "a", encoding="utf-8", newline="\n") as handle:
+            handle.write('[filter "%s"]\n\tclean = "%s"\n\trequired = true\n' % (name, command.replace('"', '\\"')))
+        (git_dir / "info").mkdir(exist_ok=True)
+        (git_dir / "info" / "attributes").write_text("* filter=%s\n" % name)
+        return marker
+
+    def test_repo_filter_never_runs(self):
+        self.feature({"a.py": "x = 1\n"})
+        marker = self.hostile_filter(self.repo / ".git")
+        self.write("a.py", "x = 22\n")
+        data = self.prep()
+        self.assertFalse(marker.exists())
+        self.assertIn("+x = 22", self.slice(data, "hacker"))
+
+    def test_filter_that_cannot_be_disabled_skips_git_diff(self):
+        self.feature({"a.py": "x = 1\n"})
+        marker = self.hostile_filter(self.repo / ".git", name="a=b")
+        (self.repo / ".git" / "info" / "exclude").write_text(".env\n")
+        self.write(".env", "KEY=1\n")
+        self.write("a.py", "x = 22\n")
+        data = self.prep()
+        self.assertFalse(marker.exists())
+        self.assertEqual(data["scope"]["mode"], "files")
+        self.assertEqual(self.paths(data), ["README.md", "a.py"])
+        self.assertIn("filter", data["scope"]["note"])
+
+    def test_submodule_filter_never_runs(self):
+        source = self.repo.parent / "source"
+        source.mkdir()
+        outer, self.repo = self.repo, source
+        self.init()
+        self.commit({"s.py": "y = 1\n"})
+        self.repo = outer
+        self.init()
+        self.commit({"a.py": "x = 1\n"})
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", source.as_posix(), "sub")
+        self.git("commit", "-q", "-m", "sub")
+        self.git("config", "diff.submodule", "diff")
+        self.repo = outer / "sub"
+        self.commit({"t.py": "z = 1\n"})
+        self.repo = outer
+        marker = self.hostile_filter(outer / ".git" / "modules" / "sub")
+        self.write("sub/s.py", "y = 22\n")
+        self.prep()
+        self.assertFalse(marker.exists())
+
+    def test_core_worktree_outside_repo(self):
+        self.feature({"a.py": "x = 1\n"})
+        other = self.repo.parent / "other"
+        other.mkdir()
+        (other / "private.txt").write_text("secret\n")
+        self.git("config", "core.worktree", other.as_posix())
+        data = self.prep()
+        self.assertIn("core.worktree", data["scope"]["note"])
+        self.assertEqual(self.paths(data), ["README.md", "a.py"])
+
+    def test_oversized_file_is_not_a_small_change(self):
+        self.feature({"a.py": "x = 1\n"})
+        self.write("big.py", "value = 1\n" * 200000)
+        data = self.prep()
+        self.assertEqual(data["scope"]["changed_lines"], 200001)
+        self.assertFalse(data["small_change"])
+        self.assertEqual(data["joins"]["structure"], {"join": True, "why": "file too large to analyse: big.py"})
+
+    def test_oversized_one_line_file_is_not_a_small_change(self):
+        self.feature({"a.py": "x = 1\n"})
+        self.write("min.js", "a" * 1100000)
+        data = self.prep()
+        self.assertFalse(data["small_change"])
+        self.assertTrue(data["joins"]["structure"]["join"])
+
+    def test_performance_query_in_brace_on_own_line_loop(self):
+        self.feature({"a.cs": "foreach (var i in ids)\n{\n    db.Query(i);\n}\n"})
+        self.assertTrue(self.prep()["joins"]["performance"]["join"])
+
+    def test_performance_dotnet_calls(self):
+        self.feature({"a.cs": "foreach (var i in ids)\n{\n    var r = await q.ToListAsync();\n}\n",
+                      "b.cs": "foreach (var i in ids)\n{\n    c.Query<Order>(sql);\n}\n"})
+        data = self.prep()
+        self.assertIn("a.cs", self.slice(data, "performance"))
+        self.assertIn("b.cs", self.slice(data, "performance"))
+
+    def test_privacy_whole_words(self):
+        self.feature({"a.js": "x = addressOf(y)\nc = 'email_template'\ncancelAnimationFrame(id)\n"
+                              "const taxonomy = microphone\n"})
+        self.assertFalse(self.prep()["joins"]["privacy_law"]["join"])
+
+    def test_privacy_split_identifiers(self):
+        lines = {"a.py": "user.email", "b.py": "ip_address", "c.py": "cpf = 1", "d.js": "userEmail",
+                 "e.css": ".x { }", "f.cshtml": "@Model.Phone"}
+        self.feature({name: text + "\n" for name, text in lines.items()})
+        patch = self.slice(self.prep(), "privacy_law")
+        for name in ("a.py", "b.py", "c.py", "d.js", "f.cshtml"):
+            self.assertIn(name, patch)
+
+    def test_unknown_language_skips_content_rules(self):
+        self.feature({".gitignore": "email\ncache\n"})
+        data = self.prep()
+        self.assertFalse(data["joins"]["privacy_law"]["join"])
+        self.assertFalse(data["joins"]["performance"]["join"])
 
     def test_paste_mode(self):
         snippet = self.repo / "snippet.py"

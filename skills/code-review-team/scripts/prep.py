@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Step 0 of the review without a model: scope, size, reviewer joins and diff slices.
 
-Prints the path of prep.json. Reads the reviewed repo only: never writes to it,
-never runs anything from it.
+Prints the path of prep.json. Never writes to the reviewed repo. The repo's config is
+untrusted: git is called with its filters, hooks, fsmonitor, external diff, textconv,
+lazy fetch and submodule inspection turned off.
 """
 import argparse
 import hashlib
@@ -18,7 +19,7 @@ SMALL_CHANGE_LINES = 30
 STRUCTURE_LINES = 150
 MAX_FILE_BYTES = 1000000
 MAX_WALK_FILES = 2000
-ALWAYS = ("hacker", "senior", "tester")
+ALWAYS = ("hacker", "confused_user", "senior", "tester")
 CACHE_ROOT = "~/.cache/code-review-team"
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "target", ".next"}
 
@@ -31,17 +32,25 @@ LANGS = {
     ".sql": "sql", ".prisma": "prisma", ".tf": "terraform", ".sh": "shell", ".ps1": "powershell",
     ".json": "json", ".jsonl": "json", ".yml": "yaml", ".yaml": "yaml", ".toml": "toml", ".xml": "xml",
     ".md": "markdown", ".txt": "text", ".rst": "text",
+    ".scala": "scala", ".ex": "elixir", ".exs": "elixir", ".lua": "lua", ".pl": "perl", ".r": "r",
+    ".m": "objective-c", ".mm": "objective-c", ".groovy": "groovy", ".xaml": "xaml",
+    ".cshtml": "template", ".razor": "template", ".erb": "template", ".ejs": "template", ".hbs": "template",
+    ".handlebars": "template", ".twig": "template", ".jinja": "template", ".jinja2": "template",
+    ".j2": "template", ".liquid": "template", ".pug": "template", ".mustache": "template", ".njk": "template",
 }
 
 
 # ---------- git ----------
 
-def git(root, *args):
-    """Return (ok, stdout, stderr). The -c options keep repo config from running programs."""
+def git(root, *args, config=()):
+    """Return (ok, stdout, stderr)."""
     command = ["git", "--no-optional-locks", "-c", "core.quotepath=false", "-c", "core.fsmonitor=false",
-               "-c", "diff.relative=false", "-C", str(root)] + list(args)
+               "-c", "core.hooksPath=" + os.devnull, "-c", "protocol.allow=never",
+               "-c", "diff.relative=false"] + list(config) + ["-C", str(root)] + list(args)
+    # GIT_ALLOW_PROTOCOL also beats a repo's protocol.<name>.allow, and covers git without GIT_NO_LAZY_FETCH
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
     try:
-        done = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+        done = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=120, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
         return False, "", str(error)
     return (done.returncode == 0, done.stdout.decode("utf-8", "replace"),
@@ -55,9 +64,28 @@ def commit_of(root, ref):
     return out.strip() if ok else None
 
 
-def git_diff(root, ref, not_checked):
+def filter_overrides(root):
+    """-c options that switch off the repo's own filters (global ones such as LFS stay).
+
+    None when that can't be guaranteed, and git diff must not run.
+    """
+    ok, out, _ = git(root, "config", "--list", "--show-scope", "--name-only", "-z")
+    if not ok:
+        return None
+    parts = out.split("\0")
+    names = {key[len("filter."):key.rindex(".")] for scope, key in zip(parts[::2], parts[1::2])
+             if scope in ("local", "worktree") and key.startswith("filter.") and key.count(".") > 1}
+    if any("=" in name for name in names):  # -c splits at the first "="
+        return None
+    return [arg for name in sorted(names) for setting in ("clean=", "process=", "smudge=", "required=false")
+            for arg in ("-c", "filter.%s.%s" % (name, setting))]
+
+
+def git_diff(root, ref, overrides, not_checked):
+    # "dirty" and "short" stop git from running inside submodules, which have their own config
     ok, out, err = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M",
-                       "--src-prefix=a/", "--dst-prefix=b/", ref, "--")
+                       "--ignore-submodules=dirty", "--submodule=short",
+                       "--src-prefix=a/", "--dst-prefix=b/", ref, "--", config=overrides)
     if not ok:
         not_checked.append("git diff failed: " + err.strip()[:200])
     return out
@@ -78,7 +106,17 @@ def lang_of(path):
 
 def record(path, patch="", binary=False, added=(), removed=0, content=None):
     return {"path": path, "lang": lang_of(path), "binary": binary, "patch": patch,
-            "added_lines": list(added), "removed": removed, "content": content or []}
+            "added_lines": list(added), "removed": removed, "content": content or [],
+            "skipped": None, "skipped_lines": 0}
+
+
+def count_lines(path):
+    count, last = 0, b"\n"
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            count += chunk.count(b"\n")
+            last = chunk[-1:]
+    return count + (last != b"\n")
 
 
 def read_text(path):
@@ -100,15 +138,20 @@ def read_text(path):
 def new_file_record(full, path, not_checked):
     try:
         lines, binary, too_large = read_text(full)
+        skipped_lines = count_lines(full) if too_large else 0
     except OSError as error:
         not_checked.append("could not read %s: %s" % (path, error.strerror))
-        return record(path, binary=True)
-    if too_large:
-        not_checked.append("too large to include in the diff: " + path)
+        item = record(path)
+        item["skipped"] = "file could not be read: " + path
+        return item
     patch = "diff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n" % (path, path, path)
     if lines:
         patch += "@@ -0,0 +1,%d @@\n" % len(lines) + "".join("+" + line + "\n" for line in lines)
-    return record(path, patch, binary, list(enumerate(lines, 1)), content=lines)
+    item = record(path, patch, binary, list(enumerate(lines, 1)), content=lines)
+    if too_large:
+        item["skipped"], item["skipped_lines"] = "file too large to analyse: " + path, skipped_lines
+        not_checked.append("too large to include in the diff: " + path)
+    return item
 
 
 def block_path(header):
@@ -158,7 +201,7 @@ def walk_files(root, not_checked):
 
 # ---------- scope ----------
 
-def git_scope(root, base_arg, since_arg, not_checked):
+def git_scope(root, base_arg, since_arg, overrides, not_checked):
     """Return (base, head, mode, note, records)."""
     head = commit_of(root, "HEAD")
     notes, records, base, mode = [], [], None, "uncommitted"
@@ -196,7 +239,7 @@ def git_scope(root, base_arg, since_arg, not_checked):
             else:
                 diff_from = head
                 notes.append("no main, master or origin/HEAD to compare with; fell back to git diff HEAD")
-        records = parse_patch(git_diff(root, diff_from, not_checked))
+        records = parse_patch(git_diff(root, diff_from, overrides, not_checked))
         if not records and not untracked:
             if base is None:
                 mode = "files"
@@ -251,7 +294,7 @@ LOOP = re.compile(r"\bfor\b|\bforeach\b|\bwhile\b|\.(map|forEach)\s*\(")
 QUERY = re.compile(
     r"\.(query|execute|executemany|find|find_one|findOne|findMany|findUnique|findById|findAll|filter_by|"
     r"fetchone|fetchall|aggregate)\s*\(|\b(query|execute|fetch)\s*\(|\.objects\.|\bSELECT\b.+\bFROM\b|"
-    r"\brequests\.|\baxios\b")
+    r"\brequests\.|\baxios\b|\.ToListAsync\s*\(|\bQuery(\w*Async)?\s*[<(]")
 NETWORK = re.compile(r"\brequests\.|\bfetch\s*\(|\baxios\b")
 BACKGROUND = re.compile(r"(?i:cache|queue)|(?<![A-Za-z])(?i:cron)|Cron")
 REQUEST_PATH = re.compile(r"(^|/)(routes?|api|controllers?|handlers?|views|endpoints|server|pages)(/|\.)"
@@ -259,9 +302,13 @@ REQUEST_PATH = re.compile(r"(^|/)(routes?|api|controllers?|handlers?|views|endpo
 ROUTE_CODE = re.compile(r"@(app|router|bp)\.|\b(app|router)\.(get|post|put|patch|delete)\s*\(|"
                         r"\[Http(Get|Post|Put|Delete)|@(Get|Post|Put|Delete)(Mapping)?\b")
 
-PERSONAL_ANY = re.compile(r"email|phone|cpf|cnpj|birth|address|consent|cookie|analytics|inss|irpf|refund", re.I)
-# Short or ambiguous terms must start a word, so "syntax", "private" and "backtrack" don't match.
-PERSONAL_WORD = re.compile(r"^(ssn|tax|track|cancel|interest|vats?$)", re.I)
+PERSONAL_WORDS = frozenset(
+    "email emails phone phones cpf cnpj ssn birth birthday birthdate address addresses consent cookie cookies "
+    "analytics track tracking tracker tax taxes inss irpf vat refund refunds cancel canceled cancelled "
+    "cancellation interest".split())
+# Compounds that contain one of those words but are not about people or law.
+NOT_PERSONAL = re.compile(r"addressof|email[_-]?template|cancel(animationframe|idlecallback)", re.I)
+# Splits camelCase, snake_case and kebab-case identifiers into words.
 WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 
 
@@ -298,6 +345,8 @@ def in_loop(lines, index):
     level = indent(lines[index])
     for line in reversed(lines[:index]):
         if line.strip() and indent(line) < level:
+            if line.strip() == "{":
+                continue
             if LOOP.search(line):
                 return True
             level = indent(line)
@@ -305,7 +354,7 @@ def in_loop(lines, index):
 
 
 def performance_rule(item):
-    if not is_code(item) or item["lang"] == "json":
+    if not is_code(item) or item["lang"] in ("", "json"):
         return None
     lines = item["content"]
     request_path = bool(REQUEST_PATH.search(item["path"]) or ROUTE_CODE.search(body(item)))
@@ -321,10 +370,10 @@ def performance_rule(item):
 
 
 def privacy_rule(item):
-    if not is_code(item):
+    if not is_code(item) or not item["lang"]:
         return None
     for _, text in item["added_lines"]:
-        if PERSONAL_ANY.search(text) or any(PERSONAL_WORD.match(word) for word in WORDS.findall(text)):
+        if any(word.lower() in PERSONAL_WORDS for word in WORDS.findall(NOT_PERSONAL.sub(" ", text))):
             return "personal data or legal rule in added lines"
     return None
 
@@ -349,10 +398,11 @@ def join_reviewers(records, changed_lines):
         if len(hits) > 3:
             why += "; %d more" % (len(hits) - 3)
         joins[role] = {"join": bool(hits), "why": why or "nothing in scope matches"}
-    large = changed_lines > STRUCTURE_LINES
+    skipped = [item["skipped"] for item in records if item["skipped"]]
+    large = changed_lines > STRUCTURE_LINES or bool(skipped)
     matched["structure"] = records if large else []
-    joins["structure"] = {"join": large, "why": "%d changed lines (joins above %d)"
-                          % (changed_lines, STRUCTURE_LINES)}
+    why = "%d changed lines (joins above %d)" % (changed_lines, STRUCTURE_LINES)
+    joins["structure"] = {"join": large, "why": "; ".join(skipped[:3]) or why}
     return joins, matched
 
 
@@ -421,18 +471,37 @@ def prepare(args):
         target, name = (root, root.name) if root else (snippet, snippet.stem)
     else:
         ok, top, err = git(root, "rev-parse", "--show-toplevel")
+        problem, overrides = None, None
         if ok:
-            root = Path(top.strip()).resolve()
-            base, head, mode, note, records = git_scope(root, args.base, args.since, not_checked)
+            top = Path(top.strip()).resolve()
+            if not (top / ".git").exists() or not (top == root or top in root.parents):
+                problem = "core.worktree points outside the --repo folder"
+            else:
+                root = top
+                overrides = filter_overrides(root)
+                if overrides is None:
+                    problem = "the repo's git filter settings can't be switched off safely"
         else:
-            if "not a git repository" not in err:
+            problem = "not a git repository"
+            if problem not in err:
                 not_checked.append("git unavailable: " + err.strip()[:200])
-            mode, note = "files", "not a git repository; reviewing all files"
-            records = [new_file_record(str(root / p), p, not_checked) for p in walk_files(root, not_checked)]
+        if overrides is not None:
+            base, head, mode, note, records = git_scope(root, args.base, args.since, overrides, not_checked)
+        else:
+            if ok:
+                not_checked.append("git diff not run: " + problem)
+            mode, note = "files", problem + "; reviewing all files"
+            if ok and root == top:  # listing runs no filters, and keeps ignored files (secrets) out
+                paths = split_z(git(root, "ls-files", "-z", "-co", "--exclude-standard")[1])
+                paths = [p for p in sorted(set(paths)) if (root / p).is_symlink() or (root / p).is_file()]
+            else:
+                paths = walk_files(root, not_checked)
+            records = [new_file_record(str(root / p), p, not_checked) for p in paths]
         target, name = root, root.name
 
     records.sort(key=lambda item: item["path"])
-    files = [{"path": r["path"], "lang": r["lang"], "added": 0 if r["binary"] else len(r["added_lines"]),
+    files = [{"path": r["path"], "lang": r["lang"],
+              "added": 0 if r["binary"] else len(r["added_lines"]) + r["skipped_lines"],
               "removed": r["removed"], "binary": r["binary"]} for r in records]
     changed_lines = sum(f["added"] + f["removed"] for f in files)
     joins, matched = join_reviewers([r for r in records if not r["binary"]], changed_lines)
@@ -448,7 +517,7 @@ def prepare(args):
     result = {
         "scope": {"base": base, "head": head, "mode": mode, "note": note, "files": files,
                   "changed_lines": changed_lines},
-        "small_change": changed_lines <= SMALL_CHANGE_LINES,
+        "small_change": changed_lines <= SMALL_CHANGE_LINES and not any(r["skipped"] for r in records),
         "joins": joins,
         "slices": slices,
         "profile": find_profile(root, args.profile_hint),
