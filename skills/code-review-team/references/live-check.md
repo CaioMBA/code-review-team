@@ -16,7 +16,7 @@ Severity follows the panel's table. Every finding gives the steps that reproduce
 
 Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says, and name what you read in "Used:".
 
-- **`playwright-cli`** - for web apps. No `attach`, install, `npx` download, `gh`, `state-save` or `webmcp-call`; run it from a temp folder outside the repo.
-- **`agent-desktop`** - for desktop apps: only the app this review started; no clipboard, notifications, other windows, `--force`, sandbox or install.
+- **`playwright-cli`** - for web apps. No `attach`, install, `npx` download, `gh`, `state-save`, `webmcp-call`, `run-code`, `kill-all`, `close-all`, `route`, `--persistent` or `--profile`; run it from a temp folder outside the repo.
+- **`agent-desktop`** - for desktop apps: only the app this review started; no clipboard, notifications, other windows, `--force`, `--headed`, `--cdp`, `mcp`, `open-system-surface`, `trace export`, sandbox or install.
 - **`game-automation`** - for games and mods; kill only processes you started; no `um win setup`, registry writes, mod changes or online games; if the user seems active, stop and say so under Checked.
 - **`the-loop`** - its pass criteria only; never run `watch-skill`. Take screenshots with `playwright-cli` or the role's own tool and judge them as in check 5; never its fixing steps.

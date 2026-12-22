@@ -1068,6 +1068,20 @@ class PrepTest(unittest.TestCase):
         self.feature({"a.py": "x = 1\n"})
         self.assertEqual(set(self.prep()["helpers"]), {"fp-check"})
 
+    def test_helpers_use_the_installed_plugin_version(self):
+        plugins = self.home / ".claude" / "plugins"
+        cache = plugins / "cache" / "m" / "p"
+        self.skill(cache / "5.3.3" / "skills", "ponytail-review")
+        self.skill(cache / "5.3.3" / "skills", "ponytail-debt")
+        new = self.skill(cache / "5.10.0" / "skills", "ponytail-review")
+        self.skill(cache / "5.10.0" / ".openclaw" / "skills", "ponytail-review")
+        (plugins / "installed_plugins.json").write_text(json.dumps(
+            {"version": 2, "plugins": {"p@m": [{"installPath": str(cache / "5.10.0")}]}}), encoding="utf-8")
+        self.assertEqual(self.prep()["helpers"],
+                         {"ponytail-review": (new.resolve() / "SKILL.md").as_posix()})
+        (plugins / "installed_plugins.json").write_text("not json", encoding="utf-8")
+        self.assertEqual(set(self.prep()["helpers"]), {"ponytail-review", "ponytail-debt"})
+
     def test_helpers_lists_added_skills(self):
         for name in ("variant-analysis", "brazil-lgpd"):
             self.skill(self.home / ".agents" / "skills", name)

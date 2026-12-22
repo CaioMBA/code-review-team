@@ -33,7 +33,7 @@ Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says
   |---|---|
   | logs, analytics, pseudonymization, "anonymous" data | `lgpd-anonymization`, `lgpd-audit-logging` |
   | consent, cookies, tracking, marketing opt-in | `lgpd-consent-schema`, `lgpd-legal-basis` |
-  | new personal fields, tables or forms | `lgpd-legal-basis`, `lgpd-data-mapping` (its "per activity, capture" list only) |
+  | new personal fields, tables or forms | `lgpd-legal-basis`, `lgpd-data-mapping` (its list of what to record per activity only) |
   | deletion, retention, soft delete, cleanup jobs | `lgpd-retention-erasure` |
   | export, access, correction or account-deletion endpoints | `lgpd-dsar` |
   | encryption, keys, sensitive fields, passwords | `lgpd-encryption-keys` |

@@ -21,8 +21,8 @@ Severity: a flow a keyboard or screen-reader user can't complete (can't submit, 
 
 Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says.
 
-- **playwright-cli**: only if the project has a dev/start script that comes up locally within ~2 minutes with no setup (no database to create, no secrets to fill). Never use a deployed URL. Open the changed screen, take a snapshot and its accessibility tree, tab through it, and quote what you see (missing names, focus order, unreachable controls). Otherwise reason from code. No `attach`, install, `npx` download, `gh`, `state-save` or `webmcp-call`; run it from a temp folder outside the repo.
-- **ui-ux-pro-max**: look up its accessibility and UX rules for the components in scope.
+- **playwright-cli**: only if the project has a dev/start script that comes up locally within ~2 minutes with no setup (no database to create, no secrets to fill). Never use a deployed URL. Open the changed screen, take a snapshot and its accessibility tree, tab through it, and quote what you see (missing names, focus order, unreachable controls). Otherwise reason from code. No `attach`, install, `npx` download, `gh`, `state-save`, `webmcp-call`, `run-code`, `kill-all`, `close-all`, `route`, `--persistent` or `--profile`; run it from a temp folder outside the repo.
+- **ui-ux-pro-max**: look up its accessibility and UX rules for the components in scope. Never pass `--persist`, `--preview`, `--output-dir` or `--force` (they write files); skip its design-system step.
 - **impeccable**: read `reference/audit.md` as a checklist only; never run `audit` or any command (it saves a report into the project), no subagents.
 - **review-animations**: only when the scope changes motion code.
 - **mobile-native**: only for mobile-web layouts.

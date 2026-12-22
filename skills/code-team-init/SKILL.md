@@ -93,7 +93,7 @@ For every file, a short before/after: the JSON keys added or changed, each new a
 1. **Back up** each existing file before its first change today: copy to `<file>.bak-<YYYYMMDD>`. If today's backup exists, keep it; don't overwrite.
 2. **JSON/JSONC**: edit in place. Add or change only the agent/model keys shown. Keep comments, key order, formatting and every other key. Re-read the file afterwards and check it still parses (JSONC: comments allowed).
 3. **Agent files**: create only if absent. If one exists and differs, show the diff and ask: replace, keep, or skip.
-4. **Marked block**: in the tool's rules file (path in its reference), keep exactly one block. If the markers exist, replace what is between them; else append the block at the end. Never add a second block. A block with the old markers `<!-- code-review-team-init:start/end -->` (this skill's former name) counts as the same block: replace it, markers included. It holds only routing lines for agents this run created, plus the profile line:
+4. **Marked block**: in the tool's rules file (path in its reference), keep exactly one block. If the markers exist, replace what is between them; else append the block at the end. Never add a second block. A block with the old markers `<!-- code-review-team-init:start/end -->` (this skill's former name) counts as the same block: replace it, markers included. It holds only routing lines for agents this run created, the review line where the tool's reference has one, and the profile line:
 
 ```
 <!-- code-team-init:start -->

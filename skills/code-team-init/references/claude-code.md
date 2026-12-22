@@ -7,7 +7,7 @@ Source: https://code.claude.com/docs/en/sub-agents, https://code.claude.com/docs
 Only three things, by design:
 
 1. An `Explore` agent file on the small model. The built-in Explore runs on the main conversation's model (Opus when that is Fable), and a user agent with the same name overrides it. This is the biggest saving in Claude Code; say in the proposal that it replaces the built-in's model.
-2. The marked block with the profile line (always).
+2. The marked block (always) with the profile line and, if `code-review-team` is installed, the review line. With many skills installed Claude Code drops skill descriptions from its list, and another review skill gets picked instead.
 3. `"model": "opusplan"` in settings, only if the user answered yes to the separate opt-in.
 
 No `review-*` agents (the panel's per-call `model` already picks `haiku`/`sonnet`/`opus`/`fable`), no `general` agent (built-in `general-purpose` stays), no `search` agent. Create more only if the user asks for it explicitly.
@@ -34,6 +34,7 @@ Append to `~/.claude/CLAUDE.md`:
 
 ```
 <!-- code-team-init:start -->
+For any code review or "ok to push/merge/deploy?" question, use the `code-review-team` skill first, before any other review or verification skill.
 code-review-team profile: balanced
 <!-- code-team-init:end -->
 ```

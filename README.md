@@ -64,6 +64,12 @@ Just ask in your own words:
 
 By default it reviews everything that would ship: uncommitted changes plus your branch compared with the main branch. It also works on files you name or code you paste into the chat. To review only the new lines, say so.
 
+**Another review skill answers instead?** With hundreds of skills installed, Claude Code drops skill descriptions from its list, so it can miss this one. Type `/code-review-team`, or add this line to `~/.claude/CLAUDE.md` (`code-team-init` adds it for you):
+
+```
+For any code review or "ok to push/merge/deploy?" question, use the `code-review-team` skill first, before any other review or verification skill.
+```
+
 ## Cost, model tiers and profiles
 
 Each reviewer runs on a model tier that fits its job: the confused user, tester and UI reviewers on a **small** model, the senior, performance, data & deploy, privacy & law and structure reviewers on a **mid** model, and the hacker on a **top** model when the change touches auth, tokens, payments, crypto or secrets (mid otherwise). The lead runs on your own session's model and re-checks every finding. Changes of 30 lines or fewer get two combined reviewers instead of four or more; ask for "the full panel" to override.
@@ -114,7 +120,7 @@ The squad is complete on its own. If any of these skills are installed next to i
 | `playwright-cli` | [microsoft/playwright-cli](https://github.com/microsoft/playwright-cli) | Confused user, UI | drives the changed flow in a real browser, if the app starts locally with no setup |
 | `ui-ux-pro-max` | [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | UI | accessibility and UX rules |
 | `impeccable` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | UI | UI audit rules, read as a checklist |
-| `review-animations`, `mobile-native` | [emilkowalski/skill](https://github.com/emilkowalski/skill) | UI | motion review and mobile-web checks |
+| `review-animations`, `mobile-native` | [emilkowalski/skills](https://github.com/emilkowalski/skills) | UI | motion review and mobile-web checks |
 | `receiving-code-review`, `systematic-debugging`, `verification-before-completion` | [obra/superpowers](https://github.com/obra/superpowers) | fix loop | checks each finding before fixing, debugs failing fixes, verifies before claiming round 2 |
 | a `memory` tool, e.g. opencode-mem | [tickernelz/opencode-mem](https://github.com/tickernelz/opencode-mem) (OpenCode plugin) | Lead | remembers your answers to hotspots and shows them next time |
 | `graphify` (CLI + skill) | [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify) | Senior, Hacker, Performance, Lead | a code graph: callers, input-to-sink paths, what runs per request, and a *Reach* line in the report. Used only if you already built a graph (`graphify-out/graph.json`); the panel never builds one, and only refreshes it with `graphify update .` (code only, no LLM) after a fix loop ends APPROVED |
@@ -122,7 +128,7 @@ The squad is complete on its own. If any of these skills are installed next to i
 | `surgical-patch`, `safe-refactor`, `investigate-first`, `verify-and-stop` | [JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman) | fix loop | the narrowest fix with a regression test, behavior-preserving refactors, evidence before re-fixing, and a pass/fail/unavailable/blocked final check |
 | `understand-diff` (Understand-Anything plugin) | [Egonex-AI/Understand-Anything](https://github.com/Egonex-AI/Understand-Anything) | Senior, Lead | affected components and callers from your knowledge graph, for the *Reach* line. Used only if you already built one (`.ua/knowledge-graph.json`); the panel never builds or updates it |
 | `test-driven-development` | [obra/superpowers](https://github.com/obra/superpowers) | Tester | shows each new test can fail, so it isn't a test that always passes |
-| `write-swift`, `apple-design`, `animate-expo`, `ask-sonner` | [emilkowalski/skill](https://github.com/emilkowalski/skill) | Senior, Performance, UI | only for Swift, Apple-platform UI, React Native/Expo motion, or Sonner toasts: data races, retain cycles, Reduce Motion, Dynamic Type, toasts that never show |
+| `write-swift`, `apple-design`, `animate-expo`, `ask-sonner` | [emilkowalski/skills](https://github.com/emilkowalski/skills) | Senior, Performance, UI | only for Swift, Apple-platform UI, React Native/Expo motion, or Sonner toasts: data races, retain cycles, Reduce Motion, Dynamic Type, toasts that never show |
 | `lgpd-*` (lgpd-skills plugin) | [goul4rt/lgpd-skills](https://github.com/goul4rt/lgpd-skills) | Privacy & law | Brazil's LGPD and ECA Digital: consent, logs, retention, data-subject rights, vendors, minors, with article citations. Only its code checks; never its audits or the `.lgpd/` documents |
 | `brasil-legal-skills` | [AlissonSantos1/brasil-legal-skills](https://github.com/AlissonSantos1/brasil-legal-skills) | Privacy & law | Brazilian law: LGPD and Marco Civil, consumer rights at checkout (7-day withdrawal), and its offline tax and payroll calculators to check code that computes Simples Nacional, INSS, IRPF or severance |
 | legal-ai-skills plugin | [rohasnagpal/legal-ai-skills](https://github.com/rohasnagpal/legal-ai-skills) | Privacy & law | UK GDPR, US state privacy laws, India's DPDP Act, data sent abroad, e-commerce consumer rules, and whether your privacy notice covers what the code collects. Only 7 of its checkers; never its lawyer agents, workflows or MCP servers |
@@ -149,7 +155,7 @@ npx skills add DietrichGebert/ponytail -s ponytail-review -s ponytail-debt
 npx skills add microsoft/playwright-cli -s playwright-cli
 npx skills add nextlevelbuilder/ui-ux-pro-max-skill -s ui-ux-pro-max
 npx skills add pbakaus/impeccable -s impeccable
-npx skills add emilkowalski/skill -s review-animations -s mobile-native -s write-swift -s apple-design -s animate-expo -s ask-sonner
+npx skills add emilkowalski/skills -s review-animations -s mobile-native -s write-swift -s apple-design -s animate-expo -s ask-sonner
 npx skills add obra/superpowers -s receiving-code-review -s systematic-debugging -s verification-before-completion -s test-driven-development
 npx skills add JuliusBrussee/caveman -s migration -s surgical-patch -s safe-refactor -s investigate-first -s verify-and-stop
 npx skills add caldoai/skills -s untangle-codebase

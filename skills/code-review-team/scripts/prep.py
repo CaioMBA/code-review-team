@@ -636,6 +636,16 @@ REPO_SKILLS = (".claude/skills", ".agents/skills", ".opencode/skills", ".cursor/
 SKILL_DEPTH = 6
 
 
+def installed_plugins():
+    """Folders of the plugin versions Claude Code has installed now; [] when its list can't be read."""
+    try:
+        text = (Path.home() / ".claude/plugins/installed_plugins.json").read_text(encoding="utf-8")
+        entries = [e for group in json.loads(text)["plugins"].values() for e in group]
+        return [Path(e["installPath"]) for e in entries if os.path.isdir(e["installPath"])]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
 def find_helpers(own_root):
     """{name: SKILL.md path}; the first folder that has a name wins.
 
@@ -643,6 +653,9 @@ def find_helpers(own_root):
     reach the reviewers as instructions. Links that lead out of it are skipped.
     """
     bases = [(Path.home() / name, None) for name in HOME_SKILLS]
+    plugins, installed = bases[-1][0], installed_plugins()
+    # a plugin's own skills folder beats the copies it ships for other tools (.openclaw/skills)
+    bases[-1:-1] = [(folder, None) for path in installed for folder in (path / "skills", path)]
     if own_root:
         bases += [(own_root / name, own_root) for name in REPO_SKILLS]
     found = {}
@@ -654,6 +667,8 @@ def find_helpers(own_root):
             dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules")
                              and not (limit and not inside(os.path.join(folder, d), limit))
                              ) if depth < SKILL_DEPTH else []
+            if installed and Path(folder) == plugins and "cache" in dirs:
+                dirs.remove("cache")  # it keeps old and removed plugin versions
             name = os.path.basename(folder)
             if "SKILL.md" in names and (name in HELPERS or name.startswith(HELPER_PREFIXES)):
                 skill = Path(folder, "SKILL.md").resolve()
@@ -675,7 +690,7 @@ def find_graph(root, records):
     graph = {"graphify": None, "understand": None}
     if not root:
         return graph
-    for folder in (".ua", ".understand-anything"):
+    for folder in (".understand-anything", ".ua"):  # the plugin's own order when both exist
         if (root / folder / "knowledge-graph.json").is_file():
             graph["understand"] = folder + "/knowledge-graph.json"
             break
