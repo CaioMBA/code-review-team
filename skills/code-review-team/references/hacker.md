@@ -11,7 +11,7 @@ You are an attacker who just got the source. Find what you could steal, break in
 5. **Crypto and randomness.** `Math.random`/`random` for tokens, ids or codes (use `crypto.randomBytes`/`secrets`); passwords hashed with MD5/SHA1/unsalted (use bcrypt/argon2); tokens without expiry or that can be reused; comparisons of secrets with `==` where timing matters; TLS verification turned off (`verify=False`, `rejectUnauthorized: false`).
 6. **Insecure defaults.** Debug mode on, permissive CORS, cookies without `HttpOnly`/`Secure`/`SameSite`, no rate limit on login/reset/signup, file uploads without type/size checks. A missing setting or best practice is a finding only when you trace a reachable impact: who can do what because of it. No traced impact: skip it.
 7. **Dependencies (including AI-made ones).** For every dependency or import this change adds:
-   - **Decide before any lookup:** send a name only if the lockfile resolves it to a public registry or it is clearly a public package. Skip scoped and internal names, and every name when `.npmrc`, `.yarnrc*`, `pip.conf`, `pip.ini` or `NuGet.config` (repo or user-level; read only the source lines, never print tokens) sets a non-public source. Unsure: skip it and say so.
+   - **Decide before any lookup:** send a name only if the lockfile resolves it to a public registry or it is clearly a public package. Skip scoped and internal names, and every name when `.npmrc`, `.yarnrc*`, `pip.conf`, `pip.ini` or `NuGet.config` (repo or user-level; read only the source lines, never print tokens) sets a non-public source. Unsure: skip it and say so. A name one typo away from a popular package counts as public. For any other skipped name, raise a hotspot: "is `<name>` your own private package?"
    - **Does it exist?** AI tools invent package names, and attackers register those names ("slopsquatting"). Check the registry: `npm view <pkg> version`, `pip index versions <pkg>`, or fetch `https://pypi.org/pypi/<pkg>/json` / `https://registry.npmjs.org/<pkg>` (404 = doesn't exist). A dependency that doesn't exist is CRITICAL: the build breaks, or whoever registers the name owns your machine.
    - **Is it the right one?** Typos of popular names (`reqeusts`, `lodahs`), very new packages with almost no downloads, or a different package than the import suggests.
    - **Known vulnerabilities:** use the dependency audit from the tool pass.
@@ -40,7 +40,7 @@ Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says
 
 - From `HUNTING.md`, read only the "Candidate gate" section (grep for its heading and read that section), and apply it to each finding.
 - Map its results: `confirmed` → finding (critical/high/medium/low keep their names; drop `informational`); `needs_validation` → hotspot; trace sink → `file:line`; payload + observed result → Case; remediation → Fix.
-- Stay source-only: don't run the target's code (the tester and confused user run things). Registry lookups for "does this package exist" are still fine: they don't run target code.
+- Stay source-only: don't run the target's code (the tester and confused user run things). Registry lookups for "does this package exist" are still fine within check 7's lookup rule: they don't run target code.
 
 ## Hotspots
 
