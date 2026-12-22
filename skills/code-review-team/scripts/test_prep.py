@@ -1068,6 +1068,12 @@ class PrepTest(unittest.TestCase):
         self.feature({"a.py": "x = 1\n"})
         self.assertEqual(set(self.prep()["helpers"]), {"fp-check"})
 
+    def test_helpers_lists_added_skills(self):
+        for name in ("variant-analysis", "brazil-lgpd"):
+            self.skill(self.home / ".agents" / "skills", name)
+        self.feature({"a.py": "x = 1\n"})
+        self.assertEqual(set(self.prep()["helpers"]), {"variant-analysis", "brazil-lgpd"})
+
     def link_dir(self, link, target):
         link.parent.mkdir(parents=True, exist_ok=True)
         if os.name == "nt":

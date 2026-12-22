@@ -20,6 +20,7 @@ Prove what works and what doesn't. Evidence is a command and its output, never "
 Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says.
 
 - **test-driven-development** (superpowers): read its "Verify RED - Watch It Fail" and "Good Tests" sections. For each new test you write that passes, show it can fail: break the behavior it covers in a copy of the code in a temp folder outside the repo, deleted afterwards (never the real file), or point to the exact input that would make it fail; a test you can't make fail is weak, say so. Skip its rule to write tests before code: you review finished code.
+- **`property-based-testing`** (Restricted) - `references/reviewing.md` and `references/interpreting-failures.md` only: suggest missing properties and flag ones that assert nothing. Write no property tests; your normal panel-test rule is unchanged.
 
 Rules: the helper adds checks; your steps above still run. Your output format and severity win: drop its rules about how to develop.
 

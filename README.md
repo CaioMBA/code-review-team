@@ -113,6 +113,16 @@ The squad is complete on its own. If any of these skills are installed next to i
 | legal-ai-skills plugin | [rohasnagpal/legal-ai-skills](https://github.com/rohasnagpal/legal-ai-skills) | Privacy & law | UK GDPR, US state privacy laws, India's DPDP Act, data sent abroad, e-commerce consumer rules, and whether your privacy notice covers what the code collects. Only 7 of its checkers; never its lawyer agents, workflows or MCP servers |
 | `untangle-codebase` | [caldoai/skills](https://github.com/caldoai/skills) | Structure | its checklist: hidden links, needless links, surplus and special cases. Only its "list every problem" part, never its refactor |
 | `humanize-code`, `code-simplification` | [c-kick/hnl-agent-skills](https://github.com/c-kick/hnl-agent-skills) | Structure, fix loop | its catalogue of AI-code signs and a read-only scanner on the changed files; behavior-preserving wording for structure fixes. Never its rewrite |
+| `differential-review`, `sharp-edges`, `sarif-parsing` | [trailofbits/skills](https://github.com/trailofbits/skills) | Hacker | blast radius of a diff (no report file), footgun APIs, reading scanner output |
+| `fp-check`, `variant-analysis` | [trailofbits/skills](https://github.com/trailofbits/skills) | Lead | confirms serious security findings, finds the same bug elsewhere |
+| `property-based-testing` | [trailofbits/skills](https://github.com/trailofbits/skills) | Tester | suggests missing or empty property tests |
+| `supply-chain-risk-auditor`, `agentic-actions-auditor` | [trailofbits/skills](https://github.com/trailofbits/skills) | Supply chain, AI & agent code | risk checklist (no scripts), AI agents in CI workflows (local files only) |
+| `secret-serialization`, `security-review`, `find-bugs` | [getsentry/skills](https://github.com/getsentry/skills) | Hacker, Privacy & law, Senior | secrets leaking through logs or JSON, security and bug checklists |
+| `gha-security-review`, `skill-scanner` | [getsentry/skills](https://github.com/getsentry/skills) | Supply chain, AI & agent code | unsafe workflows, unsafe agent skills |
+| `semgrep`, `code-security`, `llm-security` | [semgrep/skills](https://github.com/semgrep/skills) | Hacker, AI & agent code | per-language and LLM checklists; scans without metrics |
+| `performance-optimization`, `accessibility-engineering`, `observability-and-instrumentation` | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) | Performance, UI, Data & deploy | checklists only |
+| `bug-hunter` | [c-kick/hnl-agent-skills](https://github.com/c-kick/hnl-agent-skills) | Senior | threat-model bug hunt, no test writing |
+| `lgpd-auditor-skill-mairinkdev`, `lgpd-compliance-alexandre-henrique-rp`, `brazil-lgpd`, `gdpr-compliance-sushegaad`, `ccpa-cpra-compliance`, `state-law-applicability`, `open-source-license`, `oss-review-anthropics` | [ThomasMoreAI/legal-skills-open](https://github.com/ThomasMoreAI/legal-skills-open) | Privacy & law | LGPD, GDPR, US state privacy and open-source licence checks |
 | `ast-grep` (a CLI, not a skill) | [ast-grep/ast-grep](https://github.com/ast-grep/ast-grep) | Senior | structural search for duplicates and callers |
 
 Install all the optional skills with the [skills CLI](https://github.com/vercel-labs/skills) (add `-g` for your user folder instead of the project, and `-a claude-code`, `-a opencode`, ... to pick agents):
@@ -127,7 +137,12 @@ npx skills add emilkowalski/skill -s review-animations -s mobile-native -s write
 npx skills add obra/superpowers -s receiving-code-review -s systematic-debugging -s verification-before-completion -s test-driven-development
 npx skills add JuliusBrussee/caveman -s migration -s surgical-patch -s safe-refactor -s investigate-first -s verify-and-stop
 npx skills add caldoai/skills -s untangle-codebase
-npx skills add c-kick/hnl-agent-skills -s humanize-code -s code-simplification
+npx skills add c-kick/hnl-agent-skills -s humanize-code -s code-simplification -s bug-hunter
+npx skills add trailofbits/skills -s differential-review -s sharp-edges -s fp-check -s variant-analysis -s supply-chain-risk-auditor -s agentic-actions-auditor -s sarif-parsing -s property-based-testing
+npx skills add getsentry/skills -s secret-serialization -s gha-security-review -s skill-scanner -s find-bugs -s security-review
+npx skills add semgrep/skills -s semgrep -s llm-security -s code-security
+npx skills add addyosmani/agent-skills -s performance-optimization -s accessibility-engineering -s observability-and-instrumentation
+npx skills add ThomasMoreAI/legal-skills-open -s lgpd-auditor-skill-mairinkdev -s lgpd-compliance-alexandre-henrique-rp -s brazil-lgpd -s gdpr-compliance-sushegaad -s ccpa-cpra-compliance -s state-law-applicability -s open-source-license -s oss-review-anthropics
 ```
 
 For graphify (a Python CLI, needs Python 3.10+): `uv tool install graphifyy` (or `pipx install graphifyy`), then `graphify install`, then build the graph once in your project with `/graphify .` in your assistant, or `graphify extract . --code-only` for a code-only graph with no LLM. `graphify hook install` keeps it current on every commit.

@@ -29,6 +29,7 @@ Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says
 - **apple-design**: only for SwiftUI/UIKit or other Apple-platform UI: read its "Reduced motion & accessibility", "Typography" and "Gesture design details" sections (Reduce Motion, Dynamic Type, gestures with no button alternative).
 - **animate-expo**: only for React Native/Expo UI that animates or uses gestures: read its "Hard Rules" and "Never Ship" sections (Reduce Motion ignored, gestures with no accessible alternative, motion that blocks input).
 - **ask-sonner**: only when the scope uses Sonner toasts: read its "Troubleshooting" section (toasts that never appear, appear twice, sit behind a modal or ignore dark mode) and check that important messages aren't shown only as a toast that disappears.
+- **`accessibility-engineering`** (Restricted) - "Workflow", "Red Flags", "Verification" as a checklist only: no `npx` downloads, don't run its script, write no report or fix into the repo.
 
 ## Output
 

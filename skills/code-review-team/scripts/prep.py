@@ -625,6 +625,9 @@ cross-border-transfer-analyst ecommerce-consumer-compliance-checker privacy-poli
 unslop design-taste-frontend emil-design-eng writing-skills skill-creator llm-security skill-scanner
 agentic-actions-auditor humanize publish-mod coop-qa game-recon supply-chain-risk-auditor gha-security-review
 api-anything dotnet-patterns csharp-testing agent-desktop game-automation the-loop
+differential-review sharp-edges variant-analysis secret-serialization security-review code-security semgrep sarif-parsing
+bug-hunter find-bugs property-based-testing performance-optimization accessibility-engineering
+observability-and-instrumentation brazil-lgpd state-law-applicability open-source-license oss-review-anthropics
 """.split())
 HELPER_PREFIXES = ("lgpd-", "gdpr-", "ccpa-", "hipaa-", "pci-", "privacy-")
 HOME_SKILLS = (".claude/skills", ".agents/skills", ".config/opencode/skills", ".cursor/skills", ".copilot/skills",

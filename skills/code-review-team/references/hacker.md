@@ -42,6 +42,15 @@ Optional. Use the ones in your prompt's "Helper skills" line, as the prompt says
 - Map its results: `confirmed` → finding (critical/high/medium/low keep their names; drop `informational`); `needs_validation` → hotspot; trace sink → `file:line`; payload + observed result → Case; remediation → Fix.
 - Stay source-only: don't run the target's code (the tester and confused user run things). Registry lookups for "does this package exist" are still fine within check 7's lookup rule: they don't run target code.
 
+More helpers, at most 2, those that match the change best:
+- **`differential-review`** (Restricted) - "Quick Reference", "Decision Tree", "Red Flags", `methodology.md`, `adversarial.md`: blast radius. Git `show`/`diff`/`log`/`blame` only; no checkout, `gh`, subagents or other skills; its report goes nowhere but your reply, never a file.
+- **`sharp-edges`** - "Sharp Edge Categories", "Severity Classification" and the `references/lang-*.md` for the language.
+- **`secret-serialization`** - "Credential Fields", "Investigation Process", "What Not To Report".
+- **`security-review`** - "Do Not Flag", "Review Process", "Quick Patterns Reference" and the matching `references/` or `languages/` file; no Bash or subagents for it.
+- **`code-security`** - "Language-Specific Priority Rules" and the matching `rules/` file; its "secure" examples don't prove a fix.
+- **`semgrep`** (Restricted) - "Running Scans", "Output Formats", "Anti-Patterns to Avoid". Only if prep didn't run it: `--metrics=off` with explicit rulesets; never `--config auto`, `semgrep ci`, autofix, installs, docker or its MCP platform tools; no rule files in the repo.
+- **`sarif-parsing`** (Restricted) - only when the scope or tool results hold SARIF: "Tool Selection Guide", "Common Pitfalls", `resources/jq-queries.md`. Read only; no installs or output files.
+
 ## Hotspots
 
 If safety depends on intent you can't know (a route without auth that might be public on purpose, an admin endpoint that might be internal-only), don't report a finding. Write a **hotspot**: `file:line`, a yes/no question for the user, and what to do for each answer.
