@@ -473,6 +473,21 @@ class PrepTest(unittest.TestCase):
         self.assertIn("live_check", self.rerun(data))
         self.assertEqual(data["slices"]["live_check"], "diff-fix.patch")
 
+    def test_ai_calls_are_sdk_calls(self):
+        rule = lambda line, path="a.py": prep.ai_rule(prep.record(path, added=[(1, line)]))
+        for line, path in (("converse(user, topic)", "a.py"), ("# Conversely, we retry", "a.py"),
+                           ("invoke_model_validation(x)", "a.py"), ("_db.Messages.Create(m);", "a.cs")):
+            self.assertIsNone(rule(line, path), line)
+        for line, path in (("client.converse(modelId=m)", "a.py"), ("bedrock.invoke_model(body=b)", "a.py"),
+                           ("await client.ConverseStreamAsync(r);", "a.cs"),
+                           ("await client.InvokeModelAsync(r);", "a.cs"),
+                           ("client.messages.create(max_tokens=1)", "a.py")):
+            self.assertIsNotNone(rule(line, path), line)
+
+    def test_media_assets_are_not_committed_binaries(self):
+        for name in ("a.ttc", "a.mpg", "a.mpeg", "a.opus", "a.tga", "a.dds", "a.glb", "a.fbx", "a.uasset"):
+            self.assertIsNone(prep.supply_rule(prep.record(name, binary=True)), name)
+
     def test_supply_chain_cases(self):
         rule = lambda path, binary=False, added=(), skipped=None: prep.supply_rule(
             dict(prep.record(path, binary=binary, added=added), skipped=skipped))

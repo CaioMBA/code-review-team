@@ -461,8 +461,8 @@ AI_PATH = re.compile(
 AI_CODE = re.compile(
     r"\b(openai|anthropic|claude_agent_sdk|modelcontextprotocol|langchain\w*|llama_?index|litellm|ollama|"
     r"generativeai|genai|FastMCP|McpServer|ai-sdk|generateText|streamText|SemanticKernel)\b|chat\.completions|"
-    r"messages\.create|Microsoft\.Extensions\.AI|\b(from|import)\s+mcp\b|Anthropic\.SDK|"
-    r"\b(invoke_?model|converse)\w*\s*\(", re.I)
+    r"(?-i:messages\.create)|Microsoft\.Extensions\.AI|\b(from|import)\s+mcp\b|Anthropic\.SDK|"
+    r"\.(converse(_?stream)?|invoke_?model(_?with_?response_?stream)?)(Async)?\s*\(", re.I)
 DOC_PATH = re.compile(r"\.(md|mdx|rst)$|(^|/)docs/", re.I)
 README = re.compile(r"(^|/)readme(\.[^/]*)?$", re.I)
 GAME_PATH = re.compile(
@@ -477,7 +477,7 @@ LOCKFILE = re.compile(r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock
 CI_PATH = re.compile(r"(^|/)(\.github/(workflows|actions)|\.circleci)/|(^|/)(action\.ya?ml|\.gitlab-ci\.yml|"
                      r"azure-pipelines\.yml|Jenkinsfile)$")
 MEDIA = re.compile(r"\.(png|jpe?g|gif|webp|avif|heic|bmp|tiff?|ico|icns|psd|svg|woff2?|ttf|otf|eot|pdf|"
-                   r"mp3|mp4|m4a|aac|wav|ogg|flac|mov|avi|webm|mkv)$", re.I)
+                   r"mp3|mp4|m4a|aac|wav|ogg|flac|mov|avi|webm|mkv|ttc|mpe?g|opus|tga|dds|glb|fbx|uasset)$", re.I)
 MINIFIED = re.compile(r"\.(min|bundle)\.(js|mjs|cjs|css)$", re.I)
 
 
