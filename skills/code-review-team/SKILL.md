@@ -87,7 +87,7 @@ With prep, add only missing checks the change needs ([references/tools.md](refer
 | 15 | Stack expert | [references/stack-expert.md](references/stack-expert.md) | stack skill for the main language | mid | language traps |
 | 16 | Live check | [references/live-check.md](references/live-check.md) | only if the user asks, own repo | mid | failures seen running it |
 
-**Cap:** 1-4 always run; at most **4** of 5-15 join, those with most changed lines (ties: table order). Live check doesn't count.
+**Cap:** at most **4** of 5, 6, 9-13, 15 join, most changed lines (ties: table order); 7, 8, 14, 16 don't count.
 
 **Model tier.** The table's tiers are the **balanced** profile. The profile from Step 0 shifts them:
 

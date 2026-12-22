@@ -33,6 +33,7 @@ ALL_FILES = "*"  # a saved round-1 start that is no commit (and no legal ref nam
 ALWAYS = ("hacker", "confused_user", "senior", "tester")
 CACHE_ROOT = "~/.cache/code-review-team"
 MAX_EXTRAS = 4
+UNCAPPED = ("data_deploy", "privacy_law", "supply_chain")  # a miss there costs data, money or security
 # in SKILL.md's table order, which breaks cap ties; Live check is only ever added by the lead
 EXTRA_ROLES = ("ui", "performance", "data_deploy", "privacy_law", "structure", "visual", "ai_code", "docs",
                "game_mod", "supply_chain", "stack_expert")
@@ -585,7 +586,8 @@ def join_reviewers(records, changed_lines, helpers):
             why = "; ".join(skipped[:3]) or "%d changed lines (joins above %d)" % (changed_lines, STRUCTURE_LINES)
         joins[role] = {"join": bool(hits[role]) or (role == "structure" and large), "why": why,
                        "lines": sum(map(size, matched[role]))}
-    ranked = sorted((role for role in EXTRA_ROLES if joins[role]["join"]), key=lambda role: -joins[role]["lines"])
+    ranked = sorted((role for role in EXTRA_ROLES if joins[role]["join"] and role not in UNCAPPED),
+                    key=lambda role: -joins[role]["lines"])
     left_out = []
     for role in ranked[MAX_EXTRAS:]:
         joins[role]["join"] = False

@@ -366,19 +366,25 @@ class PrepTest(unittest.TestCase):
         self.commit({"b.py": "x = 1\n" * 5})  # python is now the main language, with no skill for it
         self.assertFalse(self.prep()["joins"]["stack_expert"]["join"])
 
-    FIVE = {"migrations/001.sql": "SELECT 1;\n" * 10, "SKILL.md": "text\n" * 8, "g.uproject": "{}\n" * 6,
-            "requirements.txt": "a==1\n" * 4, "m.py": "email = 1\n" * 2}
+    FIVE = {"a.css": "a {}\n" * 10, "SKILL.md": "text\n" * 8, "g.uproject": "{}\n" * 6, "q.py": "cache = 1\n" * 4}
+    EXEMPT = {"migrations/001.sql": "SELECT 1;\n", "m.py": "email = 1\n", "requirements.txt": "a==1\n"}
 
     def test_cap_keeps_the_four_with_most_lines(self):
-        data, joins = self.joined(self.FIVE)
-        self.assertEqual(joins, {"data_deploy", "ai_code", "game_mod", "supply_chain"})
-        self.assertEqual(data["left_out_by_cap"], [{"role": "privacy_law", "lines": 2}])
-        self.assertIn("cap", data["joins"]["privacy_law"]["why"])
-        self.assertNotIn("privacy_law", data["slices"])
+        data, joins = self.joined(dict(self.FIVE, **self.EXEMPT))
+        self.assertEqual(joins, {"ui", "visual", "ai_code", "game_mod", "data_deploy", "privacy_law",
+                                 "supply_chain"})
+        self.assertEqual(data["left_out_by_cap"], [{"role": "performance", "lines": 4}])
+        self.assertIn("cap", data["joins"]["performance"]["why"])
+        self.assertNotIn("performance", data["slices"])
 
     def test_cap_tie_goes_to_table_order(self):
-        data, _ = self.joined(dict(self.FIVE, **{"m.py": "email = 1\n" * 4}))
-        self.assertEqual([r["role"] for r in data["left_out_by_cap"]], ["supply_chain"])
+        data, _ = self.joined(dict(self.FIVE, **{"q.py": "cache = 1\n" * 6}))
+        self.assertEqual([r["role"] for r in data["left_out_by_cap"]], ["game_mod"])
+
+    def test_large_change_keeps_the_exempt_reviewers(self):
+        data, joins = self.joined(dict(self.FIVE, **self.EXEMPT, **{"big.py": "x = 1\n" * 200}))
+        self.assertLessEqual({"data_deploy", "privacy_law", "supply_chain", "structure"}, joins)
+        self.assertEqual(len(joins - set(prep.UNCAPPED)), 4)
 
     def test_live_check_never_joins(self):
         self.feature({"app.tsx": "// check it running, live check\n"})
