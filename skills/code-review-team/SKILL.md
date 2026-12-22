@@ -62,7 +62,7 @@ Plus items 1-4, Step 1.
 
 With prep, add only missing checks the change needs ([references/tools.md](references/tools.md)). For code not the user's own, run nothing that loads its config or build (npm scripts, tests, eslint, `cargo clippy`/`build`, `dotnet build`, gradle/maven): only scanners that read files as data, as prep does.
 
-**Without prep:** read [references/tools.md](references/tools.md) and run the project's scripts (lint, typecheck, test), **already installed** stack tools, then any secret scan and dependency audit. **Never install anything** without asking. Record each command and a one-line result; a missing tool goes in *Not checked*. Keep raw output and the full diff for the reviewers.
+**Without prep:** read [references/tools.md](references/tools.md) and run the project's scripts (lint, typecheck, test; user's own code only, as above), **already installed** stack tools, then any secret scan and dependency audit. **Never install anything** without asking. Record each command and a one-line result; a missing tool goes in *Not checked*. Keep raw output and the full diff for the reviewers.
 
 ## Step 2: The panel
 
