@@ -136,11 +136,15 @@ def filter_overrides(root):
             for arg in ("-c", "filter.%s.%s" % (name, setting))]
 
 
-def git_diff(root, ref, overrides, not_checked):
-    # "dirty" and "short" stop git from running inside submodules, which have their own config
-    ok, out, err = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M",
-                       "--ignore-submodules=dirty", "--submodule=short",
-                       "--src-prefix=a/", "--dst-prefix=b/", ref, "--", config=overrides)
+def git_diff(root, ref, overrides, not_checked, fix_round=False):
+    # a fix that only converted line endings must not count; an older git without the flag diffs as usual
+    for extra in (["--ignore-cr-at-eol"], []) if fix_round else ([],):
+        # "dirty" and "short" stop git from running inside submodules, which have their own config
+        ok, out, err = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M",
+                           "--ignore-submodules=dirty", "--submodule=short", *extra,
+                           "--src-prefix=a/", "--dst-prefix=b/", ref, "--", config=overrides)
+        if ok:
+            break
     if not ok:
         not_checked.append("git diff failed: " + err.strip()[:200])
     return out
@@ -256,7 +260,7 @@ def walk_files(root, not_checked):
 
 # ---------- scope ----------
 
-def git_scope(root, base_arg, since_arg, overrides, not_checked, start=None):
+def git_scope(root, base_arg, since_arg, overrides, not_checked, start=None, fix_round=False):
     """Return (base, head, mode, note, records, commit the diff starts from).
 
     start is the commit round 1 diffed from: a commit made since then must not shrink the change.
@@ -300,7 +304,7 @@ def git_scope(root, base_arg, since_arg, overrides, not_checked, start=None):
             else:
                 diff_from = head
                 notes.append("no main, master or origin/HEAD to compare with; fell back to git diff HEAD")
-        records = parse_patch(git_diff(root, diff_from, overrides, not_checked))
+        records = parse_patch(git_diff(root, diff_from, overrides, not_checked, fix_round))
         if not records and not untracked:
             if base is None:
                 mode = "files"
@@ -1175,6 +1179,16 @@ def snapshot_texts(paths, locate):
     return texts, capped
 
 
+# the names references/tester.md gives the panel's own tests
+PANEL_TEST = re.compile(r"(^|/)test_panel_[^/]*$|(\.panel\.test|_panel_test)\.[^/]*$")
+
+
+def lf(lines):
+    if not lines:
+        return lines
+    return ("\n".join(lines) + "\n").replace("\r\n", "\n").replace("\r", "\n").split("\n")[:-1]
+
+
 def diff_record(path, old, new):
     """A record of what changed between two copies; None for a copy that isn't there."""
     body = difflib.unified_diff(old or [], new or [], "/dev/null" if old is None else "a/" + path,
@@ -1205,7 +1219,10 @@ def fix_records(records, before, hashes, locate):
                 item = item or record(path, binary=binary)
                 item["skipped"] = item["skipped"] or ("file too large to analyse: " + path if too_large else None)
             else:
-                item = diff_record(path, texts.get(path), lines)
+                earlier, lines = lf(texts.get(path)), lf(lines)
+                if earlier == lines:  # only the line endings changed
+                    continue
+                item = diff_record(path, earlier, lines)
         elif path in old:  # binary, or over the cap
             if path in before.get("capped", []):
                 lost.append(path)
@@ -1329,11 +1346,11 @@ def prepare(args):
                                          git(root, "symbolic-ref", "--quiet", "--short", "HEAD")[1].strip())
         if overrides is not None:
             base, head, mode, note, records, diff_from = git_scope(root, args.base, None, overrides, not_checked,
-                                                                   before.get("from"))
+                                                                   before.get("from"), args.round > 1)
             if args.since:
                 whole = records, mode, diff_from, base, note
                 base, head, mode, note, records, diff_from = git_scope(root, args.base, args.since, overrides,
-                                                                       not_checked)
+                                                                       not_checked, fix_round=args.round > 1)
         else:
             mode, note = "files", problem + "; reviewing all files"
             if ok:  # listing runs no filters, and keeps ignored files (secrets) out
@@ -1362,6 +1379,7 @@ def prepare(args):
                      {"from": start, "files": hashes, "text": texts, "capped": capped})
 
     earlier = full = None
+    gone = []
     if args.round > 1:
         earlier = state.load_findings(state_dir, args.round - 1)
         if args.since and overrides is not None and mode != "since":
@@ -1372,13 +1390,17 @@ def prepare(args):
             full = "no fix diff: no snapshot of round %d" % (args.round - 1)
         else:
             fix, lost = fix_records(records, before, hashes, locate)
-            lines = sum(len(r["added_lines"]) + r["removed"] for r in fix)
+            gone = [r for r in fix if not hashes[r["path"]]]
+            counted = [r for r in fix if not PANEL_TEST.search(r["path"])]
+            lines = sum(len(r["added_lines"]) + r["removed"] for r in counted)
             if lost:
                 full = "snapshot size cap: no earlier copy of " + ", ".join(lost[:3])
-            elif lines > FULL_RERUN_LINES or any(r["skipped"] for r in fix):
+            elif lines > FULL_RERUN_LINES or any(r["skipped"] for r in counted):
                 full = "fix diff is %d lines (full re-run above %d)" % (lines, FULL_RERUN_LINES)
         if full:  # the lead gets the whole change from this same run
             records, mode, base, note = whole_records, whole_mode, whole_base, whole_note
+            seen = {r["path"] for r in records}  # a deletion is no longer in the files: keep it for the joins
+            records = records + [r for r in gone if r["path"] not in seen]
         else:
             records = fix
             note = "; ".join(part for part in (note, "files and diff: changes since round %d" % (args.round - 1)) if part)
@@ -1388,9 +1410,12 @@ def prepare(args):
     files = [{"path": r["path"], "lang": r["lang"],
               "added": 0 if r["binary"] else len(r["added_lines"]) + r["skipped_lines"],
               "removed": r["removed"], "binary": r["binary"]} for r in records]
-    changed_lines = sum(f["added"] + f["removed"] for f in files)
+    changed_lines = sum(f["added"] + f["removed"] for f in files
+                        if args.round == 1 or not PANEL_TEST.search(f["path"]))
     helpers = find_helpers(root if args.own_repo else None)
-    joins, matched, left_out = join_reviewers(records, changed_lines, helpers, cap=args.round == 1)
+    renamed = [] if args.round == 1 else [record(old) for r in records
+                                          for old in re.findall(r"(?m)^rename from (.+?)\r?$", r["patch"])]
+    joins, matched, left_out = join_reviewers(records + renamed, changed_lines, helpers, cap=args.round == 1)
 
     folder = run_folder(cache_parent(target, name))
     fix_round = {"full": full, "rerun": rerun_roles(joins, earlier, full)} if args.round > 1 else {}

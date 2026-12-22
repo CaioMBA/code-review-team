@@ -286,7 +286,7 @@ class PrepTest(unittest.TestCase):
         self.write("a.py", "x = 1\n" * 100)
         data = self.prep("--round", "2")
         self.assertIn("full re-run above 90", data["full"])
-        self.assertEqual(self.paths(data), ["a.py", "users.py"])
+        self.assertEqual(self.paths(data), ["a.py", "gone.py", "users.py"])  # the deletion stays visible
         self.assertIn("privacy_law", self.rerun(data))
         self.assertNotIn("performance", self.rerun(data))
         self.assertIn("users.py", self.slice(data, "hacker"))
@@ -319,6 +319,60 @@ class PrepTest(unittest.TestCase):
         self.prep("--round", "3")
         self.assertFalse(state.snapshot_file(first["state_dir"], 1).exists())
         self.assertTrue(state.snapshot_file(first["state_dir"], 2).exists())
+
+    def test_line_ending_conversion_is_not_a_change(self):
+        crlf = "".join("a%d = 1\r\n" % n for n in range(100))
+        first = self.plain({"a.py": crlf, "b.py": crlf})
+        state.save_findings(first["state_dir"], 1, "senior", [])
+        self.write("a.py", crlf.replace("\r\n", "\n").replace("a5 = 1", "a5 = 2"))
+        self.write("b.py", crlf.replace("\r\n", "\n"))
+        data = self.prep("--round", "2")
+        self.assertIsNone(data["full"])
+        self.assertEqual((self.paths(data), data["scope"]["changed_lines"]), (["a.py"], 2))
+
+    def test_line_endings_of_a_file_round_one_did_not_see(self):
+        crlf = "".join("a%d = 1\r\n" % n for n in range(100))
+        self.feature({"b.py": "x = 1\n"}, base={"a.py": crlf})
+        state.save_findings(self.prep()["state_dir"], 1, "senior", [])
+        self.write("a.py", crlf.replace("\r\n", "\n").replace("a5 = 1", "a5 = 2"))
+        data = self.prep("--round", "2")
+        self.assertIsNone(data["full"])
+        self.assertEqual((self.paths(data), data["scope"]["changed_lines"]), (["a.py"], 2))
+
+    def test_panel_test_files_do_not_count_towards_the_fix_size(self):
+        first = self.plain({"a.py": "x = 1\n"})
+        state.save_findings(first["state_dir"], 1, "senior", [])
+        self.write("a.py", "x = 2\n")
+        names = ["test_panel_a.py", "tests/a.panel.test.js", "a_panel_test.go"]
+        for name in names:
+            self.write(name, "y = 1\n" * 60)
+        data = self.prep("--round", "2")
+        self.assertIsNone(data["full"])
+        self.assertEqual(data["scope"]["changed_lines"], 2)
+        self.assertTrue(data["small_change"])
+        for name in names:
+            self.assertIn(name, self.slice(data, "tester"))
+
+    def test_deleted_file_keeps_its_area(self):
+        for extra in (0, 100):  # also when the fix is large enough for a full re-run
+            with self.subTest(extra=extra):
+                first = self.plain({"a.py": "x = 1\n", "config.py": "DEBUG = True\n"})
+                state.save_findings(first["state_dir"], 1, "senior", [])
+                (self.repo / "config.py").unlink()
+                self.write("a.py", "x = 1\n" + "y = 1\n" * extra)
+                data = self.prep("--round", "2")
+                self.assertEqual(bool(data["full"]), bool(extra))
+                self.assertTrue(data["rerun"]["data_deploy"]["rerun"])
+                self.assertIn("config.py", data["joins"]["data_deploy"]["why"])
+                self.assertIn("-DEBUG = True", self.slice(data, "data_deploy"))
+
+    def test_renamed_from_path_keeps_its_area(self):
+        body = "".join("a%d = 1\n" % n for n in range(20))
+        self.feature({"b.py": "x = 1\n"}, base={"config.py": body})
+        state.save_findings(self.prep()["state_dir"], 1, "senior", [])
+        self.git("mv", "config.py", "values.py")
+        data = self.prep("--round", "2")
+        self.assertIn("config.py", data["rerun"]["data_deploy"]["why"])
 
     def test_since_needs_a_fix_round(self):
         self.feature({"a.py": "x = 1\n"})
