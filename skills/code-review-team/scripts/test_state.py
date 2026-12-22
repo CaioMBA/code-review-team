@@ -80,6 +80,31 @@ class StateTest(unittest.TestCase):
         self.assertEqual(done.stdout.count("still present"), 1)
         self.assertEqual(len(state.load_findings(self.dir, 1)["senior"]), 2)  # nothing is suppressed
 
+    def test_values_prep_flagged_are_masked_wherever_they_are_quoted(self):
+        run = self.root / "run"
+        run.mkdir()
+        (self.repo / "config.py").write_text('DB_PASSWORD = "admin123"\n', encoding="utf-8")
+        (self.repo / "keys.txt").write_text('signing = "Zq81xx"\n', encoding="utf-8")
+        # removed by a fix: only the diff still has it
+        (run / "diff-fix.patch").write_text("-API_TOKEN=t0ps3cret\n+password = input()\n", encoding="utf-8")
+        state.write_json(state.snapshot_file(self.dir, 1), {"text": {"db.py": ["pwd_secret: 'hunt'"]}})
+        (run / "prep.json").write_text(json.dumps({
+            "round": 2, "state_dir": str(self.dir), "root": str(self.repo),
+            "suspects": [{"rule": "secret", "file": "config.py", "line": 1}],
+            "tools": [{"name": "gitleaks", "status": "fail", "tail": "File:        keys.txt\nLine:        1\n"}]}),
+            encoding="utf-8")
+        findings = self.root / "findings.txt"
+        findings.write_text("hacker | HIGH | existing | app.py:3 | prints admin:admin123 and t0ps3cret | "
+                            "Zq81xx, hunt | stop printing the input\n", encoding="utf-8")
+        done = subprocess.run([sys.executable, str(STATE), "save", str(run / "prep.json"), str(findings)],
+                              capture_output=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        stored = state.round_file(self.dir, 2).read_text(encoding="utf-8")
+        for value in ("admin123", "t0ps3cret", "Zq81xx", "hunt"):
+            self.assertNotIn(value, stored)
+        self.assertIn("prints admin:*** and ***", stored)
+        self.assertIn("stop printing the input", stored)
+
     def test_saved_findings_file_is_deleted(self):
         self.assertEqual(self.save("ui | LOW | new | a.py:1 | p | c | f\n").returncode, 0)
         self.assertFalse((self.root / "findings.txt").exists())

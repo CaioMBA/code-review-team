@@ -30,6 +30,43 @@ SECRETS = (
 SECRET = re.compile("(?:%s)[^|]*" % "|".join(SECRETS))
 
 
+# to take the value itself out of a flagged line; unquoted ones need a digit, so code such as input() isn't one
+NAMED = r"""(?i:(?:password|passwd|pwd|secret|token|api[_-]?key)[\w-]*["']?\s*[:=]\s*)"""
+VALUES = tuple(re.compile(pattern) for pattern in (
+    NAMED + r"""(["'`])([^"'`]{4,})\1""",
+    NAMED + r"""()((?=[^\s"'`;,]*\d)[^\s"'`;,()\[\]{}]{4,})""",
+    r"://[^\s/:@]*:()([^\s/@]{4,})@",
+    r"()((?:%s|%s)[\w-]*)" % SECRETS[1:3],
+))
+# a line gitleaks reported needs no keyword: any literal on it, or what follows = or :
+FLAGGED = (re.compile(r"""(["'`])([^"'`]{4,})\1"""), re.compile(r"""[:=]\s*()([^\s"'`;,]{4,})"""))
+
+
+def secret_values(prep_json, run):
+    """The literal secrets this run saw, read again from the code: prep.json itself holds none."""
+    lines = []
+    for patch in Path(prep_json).parent.glob("*.patch"):
+        lines += [line[1:] for line in patch.read_text(encoding="utf-8", errors="replace").split("\n")]
+    for snapshot in (Path(run["state_dir"]) / "state").glob("snapshot-*.json"):
+        for text in (read_json(snapshot) or {}).get("text", {}).values():
+            lines += text
+    lines += [code_line(run["root"], item["file"], item["line"])
+              for item in run.get("suspects", []) if item["rule"] == "secret"]
+    found = [(pattern, line) for line in lines for pattern in VALUES]
+    for tool in run.get("tools", []):
+        if tool["name"] == "gitleaks":
+            for path, number in re.findall(r"File:\s+(.+?)\s*\n(?:.*\n)*?Line:\s+(\d+)", tool.get("tail") or ""):
+                flagged = code_line(run["root"], path, int(number))
+                found += [(pattern, flagged) for pattern in VALUES + FLAGGED]
+    return {match[1] for pattern, line in found for match in pattern.findall(line)}
+
+
+def mask(text, values=()):
+    for value in sorted(values, key=len, reverse=True):
+        text = text.replace(value, "***")
+    return SECRET.sub("***", text)
+
+
 def round_file(cache_dir, round_):
     return Path(cache_dir) / "state" / ("round-%d.json" % round_)
 
@@ -65,9 +102,9 @@ def forget_snapshots_before(cache_dir, round_):
             path.unlink()
 
 
-def save_findings(cache_dir, round_, role, lines):
+def save_findings(cache_dir, round_, role, lines, values=()):
     data = read_json(round_file(cache_dir, round_)) or {}
-    data[role] = [SECRET.sub("***", line) for line in lines]
+    data[role] = [mask(line, values) for line in lines]
     write_json(round_file(cache_dir, round_), data)
 
 
@@ -106,9 +143,10 @@ def save(prep_json, findings):
             existing.append((fields[3], fields[4]))
 
     cache_dir, round_ = run["state_dir"], run["round"]
+    values = secret_values(prep_json, run)
     write_json(round_file(cache_dir, round_), {})
     for role, lines in by_role.items():
-        save_findings(cache_dir, round_, role, lines)
+        save_findings(cache_dir, round_, role, lines, values)
 
     known_file = Path(cache_dir) / "state" / "known.json"
     known = read_json(known_file) or {}
@@ -118,7 +156,7 @@ def save(prep_json, findings):
         number = re.match(r"\d*", number).group()
         key = fingerprint(path, problem, code_line(run["root"], path, int(number or 0) or 10 ** 9))
         if key in known and key not in printed:
-            print("%s | %s | still present (first seen %s)" % (location, SECRET.sub("***", problem), known[key]))
+            print("%s | %s | still present (first seen %s)" % (location, mask(problem, values), known[key]))
             printed.add(key)
         elif key not in known:
             known[key] = time.strftime("%Y-%m-%d")
