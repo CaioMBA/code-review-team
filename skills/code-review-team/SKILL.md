@@ -22,7 +22,7 @@ The panel is complete on its own. Some reviewers get sharper when certain other 
 **Run prep first** (also does Step 1):
 
 ```
-<python> <skill dir>/scripts/prep.py [--repo <root>] [--own-repo] [--base <ref>] [--profile-hint max|economy|balanced] [--paste <file>]
+<python> <skill dir>/scripts/prep.py --repo <root> [--own-repo] [--base <ref>] [--profile-hint max|economy|balanced] [--paste <file>]
 ```
 
 `<python>`: the first of `py -3`, `python3`, `python` that runs `--version`. `--own-repo`: **only** for the user's own work, never a stranger's PR, fork or download (runs its scripts, reads its skills). `--base`: a branch the user named. `--profile-hint`: "max review", "at max", "best models" → max; "cheap review", "economy", "cheapest models" → economy; not "quick" or "small". `--paste`: pasted code saved outside the repo; with no repo, `--paste` only. Read only the `prep.json` whose path prep prints. No Python, a non-zero exit, or named files or folders (prep can't narrow to them): *Without prep* below.

@@ -20,7 +20,7 @@ The skill at 21f0607 (before the token diet), run with today's `evals/run.py` on
 
 ## Seen in the baseline
 
-- In cart, small-change, privacy and ai-orders the tester left an untracked `test_panel_*.py` in the reviewed repo. The graders allow it, but it breaks the "change nothing" rule. Check this in the after-run.
+- In cart, small-change, privacy and ai-orders the tester left an untracked `test_panel_*.py` in the reviewed repo. That is by design (`references/tester.md` step 4: new files only, listed for the user), not a breach.
 
 ## Task 6 (helper-summary cache)
 
