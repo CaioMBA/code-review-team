@@ -22,8 +22,9 @@ SECRETS = (
     r"(?<![A-Za-z0-9])(?:sk-[\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w{8,}|AIza[\w-]{10,}|xox[abpr]-|glpat-[\w-]{8,})",
     r"(?:AKIA|ASIA)[0-9A-Z]{16}",
     r"://[^\s/|:@]*:[^\s/|@]+@",
-    r"""(?i:(?:password|passwd|secret|token|api[_-]?key)["']?\s*[:=]\s*"""
-    r"""(?:"[^"|]{6,}|'[^'|]{6,}|`[^`|]{6,}|[^\s"'`|]{6,}))""",
+    # a name such as SECRET_KEY, then "= value" or a quoted value straight after it
+    r"""(?i:[\w-]*(?:password|passwd|secret|token|api[_-]?key)[\w-]*["']?"""
+    r"""(?:\s*[:=]\s*(?:"[^"|]{6,}|'[^'|]{6,}|`[^`|]{6,}|[^\s"'`|]{6,})|\s+(?:"[^"|]{6,}"|'[^'|]{6,}'|`[^`|]{6,}`)))""",
 )
 # the rest of the field goes too: several patterns only match the start of a secret
 SECRET = re.compile("(?:%s)[^|]*" % "|".join(SECRETS))

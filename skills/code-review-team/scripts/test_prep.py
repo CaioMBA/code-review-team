@@ -237,6 +237,19 @@ class PrepTest(unittest.TestCase):
         for data in (self.round_two(ref), self.prep("--round", "2")):
             self.assertIn("a.py", [s["file"] for s in data["suspects"]])
 
+    def test_files_scope_is_kept_in_later_rounds(self):
+        self.init("trunk")
+        self.commit({"a.py": 'password = "hunter2hunter2"\n', "b.py": "x = 1\n"})
+        first = self.prep()
+        self.assertEqual(first["scope"]["mode"], "files")
+        state.save_findings(first["state_dir"], 1, "senior", [])
+        self.write("b.py", "x = 2\n")
+        data = self.round_two("HEAD")
+        self.assertEqual(self.paths(data), ["b.py"])
+        self.assertIn("a.py", [s["file"] for s in data["suspects"]])
+        data = self.prep("--round", "2")
+        self.assertEqual((data["scope"]["mode"], self.paths(data)), ("files", ["a.py", "b.py"]))
+
     def test_since_needs_a_fix_round(self):
         self.feature({"a.py": "x = 1\n"})
         for extra in ([], ["--round", "1"]):

@@ -29,6 +29,7 @@ SMALL_CHANGE_LINES = 30
 STRUCTURE_LINES = 150
 MAX_FILE_BYTES = 1000000
 MAX_WALK_FILES = 2000
+ALL_FILES = "*"  # a saved round-1 start that is no commit (and no legal ref name): all files were reviewed
 ALWAYS = ("hacker", "confused_user", "senior", "tester")
 CACHE_ROOT = "~/.cache/code-review-team"
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "target", ".next"}
@@ -255,19 +256,20 @@ def git_scope(root, base_arg, since_arg, overrides, not_checked, start=None):
     _, untracked, _ = git(root, "ls-files", "--others", "--exclude-standard", "-z")
     untracked = [p for p in split_z(untracked) if not p.endswith("/")]
 
-    if head is None:
+    if head is not None and since_arg:
+        diff_from = commit_of(root, since_arg)
+        if diff_from:
+            base, mode = since_arg, "since"
+        else:
+            notes.append("--since %s not found; ignored" % since_arg)
+
+    if head is None or (start == ALL_FILES and not diff_from):
         mode = "files"
-        notes.append("repository has no commits; reviewing all files")
+        notes.append("round 1 reviewed all files" if head else "repository has no commits; reviewing all files")
         _, tracked, _ = git(root, "ls-files", "-z")
         untracked = sorted(set(split_z(tracked) + untracked))
     else:
-        if since_arg:
-            diff_from = commit_of(root, since_arg)
-            if diff_from:
-                base, mode = since_arg, "since"
-            else:
-                notes.append("--since %s not found; ignored" % since_arg)
-        elif commit_of(root, start):
+        if not since_arg and commit_of(root, start):
             diff_from = commit_of(root, start)
             base, mode = diff_from[:12], "branch" if diff_from != head else "uncommitted"
         if not diff_from:
@@ -1144,7 +1146,7 @@ def prepare(args):
     if not args.paste:  # hashes, so a fix round can tell which files changed since the round before
         old = before.get("files", {})
         hashes = {path: file_hash(root / path) for path in set(old) | {r["path"] for r in whole_records + records}}
-        start = before.get("from") or (None if whole_mode == "files" else whole_from)
+        start = before.get("from") or (ALL_FILES if whole_mode == "files" else whole_from)
         state.write_json(state.snapshot_file(state_dir, args.round), {"from": start, "files": hashes})
         if mode == "since":  # git can't tell for files that were untracked or uncommitted at that round
             records = [r for r in records if r["path"] not in old or old[r["path"]] != hashes[r["path"]]]

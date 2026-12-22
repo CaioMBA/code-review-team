@@ -47,11 +47,20 @@ class StateTest(unittest.TestCase):
                 ("password: `%s` set", "tr0ub4dor&3")]
         lines += ["HIGH | new | c.py:4 | %s | c | f" % (text % secret) for text, secret in more]
         secrets += [secret for _, secret in more]
+        more = [("password `%s` set", "hunter4hunter4"), ('SECRET_KEY = "%s"', "django-insecure-abc123"),
+                ("AWS_SECRET_ACCESS_KEY=%s", "wJalrXUtnFEMIabc")]
+        lines += ["HIGH | new | c.py:5 | %s | c | f" % (text % secret) for text, secret in more]
+        secrets += [secret for _, secret in more]
         state.save_findings(self.dir, 1, "hacker", lines)
         stored = state.round_file(self.dir, 1).read_text(encoding="utf-8")
         for secret in secrets:
             self.assertNotIn(secret, stored)
         self.assertIn("***", stored)
+
+    def test_prose_is_not_masked(self):
+        line = "LOW | new | a.py:1 | the password field is required | the token's age isn't checked | f"
+        state.save_findings(self.dir, 1, "ui", [line])
+        self.assertEqual(state.load_findings(self.dir, 1), {"ui": [line]})
 
     def test_fingerprint_stable(self):
         problem = "average divides by zero on an empty list"
