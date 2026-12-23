@@ -353,6 +353,8 @@ DATA_PATH = re.compile(
 DATA_CODE = re.compile(
     r"os\.environ|getenv\(|os\.Getenv|process\.env|import\.meta\.env|GetEnvironmentVariable|System\.getenv|ENV\[|"
     r"env::var|models\.Model\b|\bdb\.Column\(|@Entity\b|mongoose\.Schema|sequelize\.define")
+# Table changes written inside code; temporary tables never reach a deploy.
+TABLE_SQL = re.compile(r"\b(CREATE\s+((UNLOGGED|VIRTUAL|EXTERNAL|FOREIGN)\s+)?|ALTER\s+|DROP\s+)TABLE\b", re.I)
 
 LOOP = re.compile(r"\bfor\b|\bforeach\b|\bwhile\b|\.(map|forEach)\s*\(")
 QUERY = re.compile(
@@ -411,6 +413,8 @@ def data_rule(item):
         return "schema, deploy or config file"
     if is_code(item) and any(DATA_CODE.search(text) for _, text in item["added_lines"]):
         return "reads a setting or defines a model"
+    if is_code(item) and any(TABLE_SQL.search(text) for _, text in item["added_lines"]):
+        return "creates, changes or drops a table"
     return None
 
 

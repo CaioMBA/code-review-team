@@ -719,6 +719,21 @@ class PrepTest(unittest.TestCase):
         self.assertIn("settings_reader.py", patch)
         self.assertNotIn("plain.py", patch)
 
+    def test_data_deploy_joins_on_table_sql_in_code(self):
+        self.feature({"create.py": 'db.execute("CREATE TABLE a (id INTEGER)")\n',
+                      "alter.js": "db.run(`alter table a add column b text`)\n",
+                      "drop.cs": 'Run("DROP TABLE IF EXISTS a");\n',
+                      "temp.py": 'db.execute("CREATE TEMP TABLE t (id INTEGER)")\n',
+                      "ui.ts": "const table = createTable(options)\n",
+                      "notes.md": "Run CREATE TABLE by hand.\n"})
+        data = self.prep()
+        self.assertTrue(data["joins"]["data_deploy"]["join"])
+        patch = self.slice(data, "data_deploy")
+        for name in ("create.py", "alter.js", "drop.cs"):
+            self.assertIn(name, patch)
+        for name in ("temp.py", "ui.ts", "notes.md"):
+            self.assertNotIn(name, patch)
+
     def test_profile(self):
         self.feature({"a.py": "x = 1\n"})
         self.assertEqual(self.prep()["profile"], {"name": "balanced", "source": "default"})
